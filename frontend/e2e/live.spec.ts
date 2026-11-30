@@ -116,6 +116,9 @@ test('announces the answer, not the clock that ticks under it', async ({ page })
   const header = page.locator('header.answer')
   const status = header.getByRole('status')
 
+  // until the session first loads, the skeleton's "Loading live chamber" is a second status in the header, and a strict
+  // locator that finds two fails at once instead of waiting
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Nothing is being etched.')
   await expect(status).toHaveText('Nothing is being etched.')
   await expect(header).not.toHaveAttribute('aria-live')
   await page.getByRole('button', { name: /Record from/ }).click()
