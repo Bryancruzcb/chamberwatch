@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import io.github.bryancruzcb.chamberwatch.health.HealthService;
@@ -65,6 +66,13 @@ public class LiveRunService {
 	/** What the last recording came to, kept until another one starts, for a page that asks after the fact. */
 	private final AtomicReference<Finished> last = new AtomicReference<>();
 
+	/**
+	 * Whether a recording {@link #start} accepted has yet to finish. It is set before start() returns, while the
+	 * recorder thread may not have connected yet, and cleared only after {@link #last} holds what it came to, so a
+	 * page that asks in between reads a recording rather than an idle chamber with nothing to show.
+	 */
+	private final AtomicBoolean accepted = new AtomicBoolean();
+
 	public LiveRunService(RunStore runs, HealthService health) {
 		this.runs = runs;
 		this.health = health;
@@ -106,9 +114,9 @@ public class LiveRunService {
 		return (current == null || current.progress == null) ? Optional.empty() : Optional.of(current.progress);
 	}
 
-	/** Whether a run is being recorded right now. */
+	/** Whether a run is being recorded right now, counting one that was started and has not connected yet. */
 	public boolean recording() {
-		return session.get() != null;
+		return accepted.get() || session.get() != null;
 	}
 
 	/** What the last recording came to, empty until one has finished since the app started. */
@@ -123,7 +131,8 @@ public class LiveRunService {
 	 * @throws IllegalStateException when a run is already being recorded
 	 */
 	public void start(String host, int port) {
-		if (recording()) {
+		// checked and claimed in one step, so two starts that arrive together cannot both be accepted
+		if (session.get() != null || !accepted.compareAndSet(false, true)) {
 			throw new IllegalStateException("a live run is already being recorded");
 		}
 		last.set(null);
@@ -133,6 +142,9 @@ public class LiveRunService {
 			}
 			catch (RuntimeException ex) {
 				last.set(new Finished(Optional.empty(), Optional.of(String.valueOf(ex.getMessage()))));
+			}
+			finally {
+				accepted.set(false);
 			}
 		});
 	}

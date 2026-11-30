@@ -70,10 +70,13 @@ class LiveController {
 
 	@GetMapping("/session")
 	SessionView session() {
+		// whether it records is read first: a recording that ends has already left what it came to in last(), so an
+		// answer never says the chamber is idle with neither a run nor a failure from a recording that just ended
+		boolean recording = live.recording();
 		Optional<LiveRunService.Progress> progress = live.progress();
 		Optional<LiveRunService.Finished> finished = live.last();
 		Optional<LiveRunService.Recorded> recorded = finished.flatMap(LiveRunService.Finished::recorded);
-		return new SessionView(live.recording(), progress.map((at) -> at.key().value()).orElse(null),
+		return new SessionView(recording, progress.map((at) -> at.key().value()).orElse(null),
 				progress.map(LiveRunService.Progress::state).orElse(null),
 				progress.map(LiveRunService.Progress::cycle).orElse(0),
 				progress.map(LiveRunService.Progress::samples).orElse(0),
