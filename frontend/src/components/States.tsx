@@ -3,11 +3,14 @@ import type { Source } from '../api/schema'
 import { EMPTY_HINTS } from '../sources'
 import { Icon } from './Icon'
 
-/** What the API said when something did not load, in the place of the figure it would fill, with a way to ask again. */
-export function ErrorState({ title, message, onRetry }: { title: string; message: string; onRetry: () => void }) {
+/**
+ * What the API said when something did not load, in the place of the figure it would fill, with a way to ask again.
+ * The title names what did not load; leave it out where the page's h1 already says the request failed.
+ */
+export function ErrorState({ title, message, onRetry }: { title?: string; message: string; onRetry: () => void }) {
   return (
     <div className="state" role="alert">
-      <p className="state-title">{title}</p>
+      {title !== undefined && <p className="state-title">{title}</p>}
       <p>{message}</p>
       <button type="button" className="button" onClick={onRetry}>
         <Icon name="refresh" />

@@ -8,11 +8,12 @@ const STORED = {
 } as const
 
 describe('the Live page answer', () => {
-  it('says where the wafer being etched is', () => {
+  // the stats under it give the wafer, the cycle and the time, so the answer has no lead while it records
+  it('says a wafer is being etched, with no lead', () => {
     const etching: LiveSession = { ...IDLE, recording: true, run: 'LIVE-s7-L1-W01', state: 'ETCH_SF6', cycle: 12, samples: 640, timeS: 128 }
 
-    expect(liveAnswer(etching, false)).toEqual({ title: 'A wafer is being etched now.', lead: 'LIVE-s7-L1-W01, at cycle 12 of 100, 128.0 s in.' })
-    expect(liveAnswer({ ...etching, run: null }, false).lead).toBe('At cycle 12 of 100, 128.0 s in.')
+    expect(liveAnswer(etching, false)).toEqual({ title: 'A wafer is being etched now.', lead: null })
+    expect(liveAnswer({ ...etching, run: null }, true)).toEqual({ title: 'A wafer is being etched now.', lead: null })
   })
 
   it('says what the last recording came to once the chamber is idle', () => {

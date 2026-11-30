@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { lotDriftSchema, lotsSchema, type Lot, type LotDrift, type RunRow, runsPageSchema } from './api/schema'
 import {
-  clusterByLot, describeClean, describeDrift, describeFirstChannels, describeLots, describeWafers, headline, leftNoRange, type LotDriftAnswer,
-  runState, sortRuns, summarize, summarizeDrift,
+  clusterByLot, describeLots, describeWafers, driftLotsHead, headline, leftNoRange, type LotDriftAnswer,
+  runState, settledDrift, sortRuns, summarize, summarizeDrift,
 } from './summary'
 
 const fixtures = import.meta.glob('../e2e/fixtures/*.json', { eager: true, import: 'default' })
@@ -23,12 +23,6 @@ const simulatedRuns = runsPageSchema.parse(fixture('runs-synthetic.json')).runs
 function read(runs: readonly RunRow[], lotList: readonly Lot[] = lots): string[] {
   const said = headline(summarize(runs, lotList))
   return [said.lead, `${said.startStrong}${said.startText}`, said.detail ?? ''].filter((part) => part !== '')
-}
-
-/** Fig. 2's answer: which channel left its range first, over the out-of-range runs. */
-function channels(runs: readonly RunRow[]): string {
-  const summary = summarize(runs, lots)
-  return describeFirstChannels(summary.firstChannels, summary.out.length)
 }
 
 let nextId = 1000
@@ -57,7 +51,6 @@ describe('the answer at the top of the runs page', () => {
       '15 of 96 runs are out of range, all in lots 6 to 9.',
       'Start with Lot 6: wafers 4 to 10 of 10 are out.',
     ])
-    expect(channels(publicRuns)).toBe('Platen RF load cap in 10 of the 15 runs and Platen RF tuning cap in 5.')
   })
 
   it('sets the out-of-range count apart, and only when there is one', () => {
@@ -74,7 +67,6 @@ describe('the answer at the top of the runs page', () => {
       '8 of 40 runs are out of range, all in lots 6, 7 and 901.',
       'Start with Lot 901: wafers 5 to 7, 9 and 10 of 10 are out.',
     ])
-    expect(channels(simulatedRuns)).toBe('Platen RF load cap in 3 of the 8 runs, Helium backside pressure in 2 and 3 other channels in 1 each.')
   })
 
   it('says "is" for a lot with one wafer out', () => {
@@ -91,7 +83,6 @@ describe('the answer at the top of the runs page', () => {
       '5 of 8 runs are out of range, all in lots 3, 5 and 8.',
       'Lots 3 and 5 tie for the most: 2 out each.',
     ])
-    expect(describeFirstChannels(summarize(runs, []).firstChannels, 5)).toBe('Gas 5 flow in 5 of the 5 runs.')
   })
 
   it('names the start lot even when the tied lots are not the most unusual', () => {
@@ -140,12 +131,6 @@ describe('the answer at the top of the runs page', () => {
     expect(read([run(3, 4, 2), run(3, 5, 2), run(5, 1, 0)], [])[1]).toBe('Start with Lot 3: wafers 4 and 5 are out.')
   })
 
-  it('counts runs that name no first channel apart from the channels', () => {
-    expect(describeFirstChannels([{ channel: 'Gas5Flow', count: 2 }, { channel: null, count: 1 }], 3))
-      .toBe('Gas 5 flow in 2 of the 3 runs. 1 run names no first channel.')
-    expect(describeFirstChannels([{ channel: null, count: 2 }], 2)).toBe('No out-of-range run names a first channel.')
-    expect(describeFirstChannels([{ channel: 'Pressure', count: 1 }], 1)).toBe('Chamber pressure in 1 of the 1 run.')
-  })
 })
 
 describe('the first channels, clustered by lot', () => {
@@ -159,22 +144,15 @@ describe('the first channels, clustered by lot', () => {
     expect(clusters(tuning?.runs ?? [])).toEqual(['6:8,9,10', '9:9,10'])
     expect(clusterByLot([])).toEqual([])
   })
-})
 
-describe('the clean lots in one line', () => {
-  it('counts the wafers of the lots with nothing out of range', () => {
-    expect(describeClean(summarize(publicRuns, lots).clean)).toBe('Lots 1 to 5 and 10: 60 wafers, none out of range.')
-    expect(describeClean(summarize([run(3, 1, 0)], []).clean)).toBe('Lot 3: 1 wafer, none out of range.')
-    expect(describeClean([])).toBeNull()
-  })
+  // the group heads are the figure's whole statement, so their counts and their order are what is pinned
+  it('counts each first channel, largest first, with the runs that name none in a group of their own', () => {
+    const counts = (runs: readonly RunRow[]) => summarize(runs, lots).firstChannels.map((entry) => `${entry.channel ?? 'none'} ${entry.count}`)
 
-  it('says "none scored" for the lots with no scored run', () => {
-    const unscored = publicRuns.map((row) => ({ ...row, score: null }))
-    const someScored = publicRuns.map((row) => (row.lotNo === 10 ? { ...row, score: null } : row))
-
-    expect(describeClean(summarize(unscored, lots).clean)).toBe('Lots 1 to 10: 96 wafers, none scored.')
-    expect(describeClean(summarize(someScored, lots).clean))
-      .toBe('Lots 1 to 5: 50 wafers, none out of range. Lot 10: 10 wafers, none scored.')
+    expect(counts(publicRuns)).toEqual(['PlatenRFLoadCapacitor 10', 'PlatenRFTuningCapacitor 5'])
+    expect(counts(simulatedRuns)[0]).toBe('PlatenRFLoadCapacitor 3')
+    expect(counts(simulatedRuns)).toHaveLength(5)
+    expect(counts([run(3, 1, 2, 9, null), run(3, 2, 2), run(3, 3, 2)])).toEqual(['Gas5Flow 2', 'none 1'])
   })
 })
 
@@ -232,28 +210,40 @@ describe('lot drift on the runs page', () => {
     expect(drift.groups).toEqual([{ label: 'No drift data', lotNos: [1, 2, 3, 4, 5, 7, 8, 9, 10] }])
     expect(drift.loading).toEqual([])
     expect(drift.k).toBe(3)
-    expect(describeDrift(drift)).toBe('4 channels are outside the band or heading out, by each lot\'s last wafer.')
+    expect(settledDrift(drift)).toEqual({ lines: drift.lines, groups: drift.groups })
   })
 
-  it('answers the drift figure only once every lot has answered', () => {
+  it('shows no row that reads as a verdict while any lot is still loading', () => {
     const pressure = { channel: 'Pressure', text: 'heading out in lot 2' }
-    expect(describeDrift({ lines: [], groups: [], loading: [1, 2], k: null })).toBeNull()
-    expect(describeDrift({ lines: [], groups: [{ label: 'No drift data', lotNos: [1] }], loading: [6], k: null })).toBeNull()
-    expect(describeDrift({ lines: [pressure], groups: [], loading: [6], k: 3 })).toBeNull()
-    expect(describeDrift({ lines: [pressure], groups: [], loading: [], k: 3 }))
-      .toBe('1 channel is outside the band or heading out, by each lot\'s last wafer.')
+    const quiet = { label: 'No channel outside the band or heading out', lotNos: [3] }
+    const missing = { label: 'No drift data', lotNos: [1] }
+    const failed = { label: 'Drift did not load', lotNos: [4] }
+    const few = { label: 'Too few wafers to judge a trend', lotNos: [5] }
+
+    // a late lot can add itself to a channel's row, and "no channel" over the quiet lots would read as the verdict
+    expect(settledDrift({ lines: [pressure], groups: [quiet, few, missing, failed], loading: [6], k: 3 }))
+      .toEqual({ lines: [], groups: [few, missing, failed] })
+    expect(settledDrift({ lines: [], groups: [], loading: [1, 2], k: null })).toEqual({ lines: [], groups: [] })
+    expect(settledDrift({ lines: [pressure], groups: [quiet, missing], loading: [], k: 3 }))
+      .toEqual({ lines: [pressure], groups: [quiet, missing] })
   })
 
-  it('says no channel drifts only when a lot was judged and found quiet', () => {
+  it('heads the lots column with the method only over rows that judged a lot by its last wafer', () => {
+    const pressure = { channel: 'Pressure', text: 'heading out in lot 2' }
     const quiet = { label: 'No channel outside the band or heading out', lotNos: [3] }
-    const none = 'No lot has a drift verdict yet.'
-    expect(describeDrift({ lines: [], groups: [quiet], loading: [], k: 3 }))
-      .toBe('No channel is outside the band or heading out, by each lot\'s last wafer.')
-    expect(describeDrift({ lines: [], groups: [{ label: 'No drift data', lotNos: [1] }], loading: [], k: null })).toBe(none)
-    expect(describeDrift({ lines: [], groups: [{ label: 'Drift did not load', lotNos: [1, 2] }], loading: [], k: null })).toBe(none)
-    expect(describeDrift({ lines: [], groups: [{ label: 'Too few wafers to judge a trend', lotNos: [1, 2] }], loading: [], k: 3 })).toBe(none)
-    expect(describeDrift({ lines: [], groups: [{ label: 'Drift did not load', lotNos: [1] }, quiet], loading: [], k: 3 }))
-      .toBe('No channel is outside the band or heading out, by each lot\'s last wafer.')
+    const missing = { label: 'No drift data', lotNos: [1] }
+    const failed = { label: 'Drift did not load', lotNos: [4] }
+    const few = { label: 'Too few wafers to judge a trend', lotNos: [5] }
+
+    // a judged lot: a channel's row, or the row of lots where no channel drifts
+    expect(driftLotsHead({ lines: [pressure], groups: [missing], loading: [], k: 3 })).toBe("By each lot's last wafer")
+    expect(driftLotsHead({ lines: [], groups: [quiet, failed], loading: [], k: 3 })).toBe("By each lot's last wafer")
+    // only lots that judged nothing
+    expect(driftLotsHead({ lines: [], groups: [missing, failed, few], loading: [], k: 3 })).toBe('Lots')
+    expect(driftLotsHead({ lines: [], groups: [failed], loading: [], k: null })).toBe('Lots')
+    // loading: the judged rows wait, so the head describes only the rows on screen
+    expect(driftLotsHead({ lines: [pressure], groups: [quiet, missing], loading: [6], k: 3 })).toBe('Lots')
+    expect(driftLotsHead({ lines: [], groups: [], loading: [1, 2], k: null })).toBe('Lots')
   })
 
   it('accounts for every simulated lot, the ones still loading included', () => {

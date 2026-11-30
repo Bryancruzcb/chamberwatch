@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, type Page, test } from '@playwright/test'
 import { serveApi } from './api.ts'
-import { limitEdgesByColumn, ringsPastLimit } from './locators.ts'
+import { lastRenderedLine, limitEdgesByColumn, ringsPastLimit } from './locators.ts'
 
 /** Answers one API path with a 503 and the reason, the way the API does while its database starts. */
 async function failing(page: Page, matches: (url: URL) => boolean, detail = 'the database is starting') {
@@ -52,10 +52,12 @@ test('opens on the answer: which lots hold the out-of-range runs, then every lot
   await page.goto('/lots')
 
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Lots 6 to 9 hold all 15 out-of-range runs.')
-  await expect(page.locator('.answer-next')).toHaveText('The other 6 lots ran 60 wafers with none out of range.')
   await expect(page).toHaveTitle('Lots · ChamberWatch')
   const table = page.getByRole('region', { name: 'Every lot' })
   await expect(table.locator('table.lots tbody tr')).toHaveCount(10)
+  // the table prints each clean lot's runs and its 0 out, so no lead under the answer repeats them
+  await expect(page.locator('.answer-next')).toHaveCount(0)
+  await expect(table.getByRole('row', { name: /Lot 1\b/ }).locator('.c-out')).toHaveText('0')
   // ten wafers a lot but four that lot 7 never ran, each disc saying its state in its name
   await expect(table.locator('[data-kind="mini"]')).toHaveCount(96)
   await expect(table.locator('[data-kind="mini"].out')).toHaveCount(15)
@@ -68,6 +70,8 @@ test('opens on the answer: which lots hold the out-of-range runs, then every lot
   await expect(table.getByRole('row', { name: /Lot 6/ }).locator('.c-out')).toHaveText('7')
   await expect(page.getByRole('img', { name: /^Mean drift score by wafer position/ }).locator('[data-kind="dot"]')).toHaveCount(10)
   await expect(page.getByRole('img', { name: /^Depth loss by wafer position/ }).locator('[data-kind="dot"]')).toHaveCount(20)
+  // the Lots page's charts keep their titles; only a lot's channel chart, whose key names its series, has none
+  await expect(page.locator('.chart-title')).toHaveText(['Mean drift score', 'Depth loss, µm', 'Mean depth, µm'])
 })
 
 test('numbers the figures in page order and keeps one tab stop per lot in the table', async ({ page }) => {
@@ -122,7 +126,7 @@ test('switches to the simulated lots, which drift but have no measured depth', a
   await expect(page.getByRole('region', { name: 'Drift by wafer position' })).toBeVisible()
   await expect(page.getByRole('img', { name: /^Mean drift score by wafer position/ }).locator('[data-kind="dot"]')).toHaveCount(10)
   await expect(page.getByRole('img', { name: /^Depth loss by wafer position/ })).toHaveCount(0)
-  await expect(page.getByText('Simulated wafers have no measured depth')).toBeVisible()
+  await expect(page.getByText('These wafers have no measured depth.', { exact: true })).toBeVisible()
   await expect(page.getByRole('region', { name: 'Depth predicted from the telemetry' })).toHaveCount(0)
   await expect(page.locator('.page-source')).toContainText('seeded simulator')
   // the out-of-range count opens the lot's rows on the runs page
@@ -161,6 +165,28 @@ test('holds the answer and the table\'s place while the lots load, with the Sour
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Lots 6 to 9 hold all 15 out-of-range runs.')
   await expect(figure).not.toHaveAttribute('aria-busy', 'true')
 })
+
+for (const width of [1280, 375]) {
+  test(`keeps the first figure where it is when the answer arrives at ${width}px, since the answer has no lead`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 })
+    await serveApi(page)
+    const release = await holding(page, (url) => url.pathname === '/api/lots')
+    await page.goto('/lots')
+
+    const figure = page.getByRole('region', { name: 'Every lot' })
+    await expect(figure).toHaveAttribute('aria-busy', 'true')
+    await page.evaluate(() => document.fonts.ready)
+    const held = await figure.boundingBox()
+    release()
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Lots 6 to 9 hold all 15 out-of-range runs.')
+    await expect(figure).not.toHaveAttribute('aria-busy', 'true')
+    await page.evaluate(() => document.fonts.ready)
+    const loaded = await figure.boundingBox()
+    expect(held).not.toBeNull()
+    expect(loaded).not.toBeNull()
+    expect(Math.abs((loaded?.y ?? 0) - (held?.y ?? 0))).toBeLessThanOrEqual(2)
+  })
+}
 
 test('holds each lot\'s wafers in place while the runs load, and says so if the runs fail, with a way to ask again', async ({ page }) => {
   await serveApi(page)
@@ -202,8 +228,9 @@ test('says why the lots did not load, with a way to ask again', async ({ page })
   await page.goto('/lots')
 
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('The lots did not load.')
-  await expect(page.getByRole('alert')).toContainText('Could not load the lots')
-  await expect(page.getByRole('alert')).toContainText('the database is starting')
+  // the h1 says the lots did not load, so the panel under it gives only what the API said and the way to ask again
+  await expect(page.getByRole('alert').locator('p')).toHaveText(['the database is starting'])
+  await expect(page.getByRole('alert').locator('.state-title')).toHaveCount(0)
   await expect(page.getByRole('region', { name: 'Drift and depth by wafer position' })).toHaveCount(0)
 
   fail = false
@@ -276,7 +303,8 @@ test('keeps the note under the title when a figure has no answer line', async ({
   await page.goto('/lots?source=SYNTHETIC')
   const figure = page.getByRole('region', { name: 'Drift by wafer position' })
 
-  await expect(figure.locator('.figure-note')).toHaveText('Simulated wafers have no measured depth, so only the drift score is shown.')
+  // the title and the one chart say only the drift is drawn; the note gives why, in words that fit any source
+  await expect(figure.locator('.figure-note')).toHaveText('These wafers have no measured depth.')
   await expect(figure.locator('.figure-answer')).toHaveCount(0)
   const title = await figure.locator('h2').boundingBox()
   const note = await figure.locator('.figure-note').boundingBox()
@@ -352,6 +380,8 @@ test('says why the drift report did not load, in its figure, and keeps the lots'
   await page.goto('/lots')
 
   const drift = page.getByRole('region', { name: 'Drift and depth by wafer position' })
+  // the h1 still answers for the lots, so this figure's failure names what did not load
+  await expect(drift.locator('.state-title')).toHaveText('Could not load the drift report')
   await expect(drift.getByRole('alert')).toContainText('the database is starting')
   await expect(drift.getByRole('button', { name: 'Try again' })).toBeVisible()
   await expect(page.locator('table.lots tbody tr')).toHaveCount(10)
@@ -373,9 +403,8 @@ test('compares the depth predicted from the telemetry with two simpler guesses',
   await expect(panel.locator('.leans li')).toHaveCount(5)
   await expect(panel.locator('.leans li').first()).toContainText('Foreline pressure, C4F8 spread')
   await expect(panel.locator('.leans li').first().locator('.lean-value')).toHaveText('−0.066 µm')
-  await expect(panel.locator('.figure-answer')).toHaveText(
-    'After each lot\'s first wafers, the telemetry misses a wafer\'s depth by 0.16 µm, against 0.21 µm for a guess from its place in the lot and 0.71 µm from the lot\'s first wafers.',
-  )
+  // the bars print the three misses by name, so no line under the title repeats them
+  await expect(panel.locator('.figure-answer')).toHaveCount(0)
   await expect(page.getByRole('region', { name: 'Drift and depth by wafer position' }).locator('.figure-answer'))
     .toHaveText('By wafer 10, wafers etch 0.90 µm shallower than the first 3 of their lot, on average.')
 })
@@ -500,7 +529,10 @@ test('scores every wafer of the lot on one line, its state as a disc and words',
   const figure = page.getByRole('region', { name: 'How unusual each wafer was' })
 
   await expect(figure.locator('[data-kind="lot-run"]')).toHaveCount(10)
-  await expect(figure.locator('.figure-answer')).toHaveText('The highest score is 24.9, wafer 6. Each line runs from 0 to 25; the tick is the limit, 6.0.')
+  // the row prints the highest score and the column head the scale, so no line under the title says either
+  await expect(figure.locator('.figure-answer')).toHaveCount(0)
+  await expect(figure.getByRole('columnheader', { name: /How unusual/ })).toHaveText('How unusual 0 to 25, limit 6.0')
+  await expect(figure.locator('.ledger-scale')).toBeHidden()
   await expect(figure.locator('.score-line.out')).toHaveCount(7)
   await expect(figure.locator('[data-kind="lot-run"]').first()).toContainText('Baseline run')
   await expect(figure.getByRole('link', { name: 'Lot 6, Wafer 5' })).toHaveAttribute('href', '/runs/55')
@@ -535,9 +567,13 @@ test('counts how the lot\'s channels end, and opens the channel that left the ba
   await expect(verdicts.locator('.drift-counts .word.warn')).toHaveText('Out of band')
   await expect(verdicts.getByRole('link', { name: 'Platen RF tuning cap' })).toHaveAttribute('aria-current', 'true')
   const channel = page.getByRole('region', { name: 'Platen RF tuning cap' })
-  await expect(channel.locator('.figure-control .word.warn')).toHaveText('Out of band')
+  // the sentence under the title gives the verdict, so no verdict word sits beside the title
+  await expect(channel.locator('.figure-control')).toHaveCount(0)
   await expect(channel.locator('.figure-answer')).toHaveText("By wafer 10 the fitted mean is outside the good runs' band.")
   await expect(page.getByRole('img', { name: /^SF6 phase mean of Platen RF tuning cap by wafer position/ }).locator('[data-kind="dot"]')).toHaveCount(10)
+  // the key's first entry names the series, so the chart has no title of its own
+  await expect(channel.locator('.chart-title')).toHaveCount(0)
+  await expect(channel.locator('.chart-key li').first()).toHaveText('SF6 mean')
   await expect(channel.getByRole('table', { name: 'Wafer by wafer' }).getByRole('link', { name: 'Wafer 5' })).toHaveAttribute('href', '/runs/55')
 
   await verdicts.getByRole('link', { name: 'Fluorine 703.7 nm' }).click()
@@ -582,8 +618,41 @@ test('opens a simulated lot from the simulated lots, its links kept on that sour
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Wafers 5 to 7, 9 and 10 of Lot 901 are out of range.')
   await expect(page.locator('.breadcrumb').getByRole('link', { name: 'Lots' })).toHaveAttribute('href', '/lots?source=SYNTHETIC')
   await expect(page.getByRole('link', { name: 'Show them in the runs table' })).toHaveAttribute('href', /^\/\?lot=\d+&source=SYNTHETIC$/)
-  // a step change prints in full in the answer, not to a tenth
-  await expect(page.getByRole('region', { name: 'How unusual each wafer was' }).locator('.figure-answer')).toContainText('The highest score is 97,795, wafer 7.')
+  const figure = page.getByRole('region', { name: 'How unusual each wafer was' })
+  await expect(figure.locator('.figure-answer')).toHaveCount(0)
+  await expect(figure.getByRole('columnheader', { name: /How unusual/ })).toHaveText('How unusual 0 to 60, limit 6.0')
+})
+
+// a phone hides the ledger's column heads, so there, and only there, one line under the title gives the scale
+for (const [lot, scale, head] of [
+  [6, 'Each line runs from 0 to 25; the tick is the limit, 6.0.', 'How unusual 0 to 25, limit 6.0'],
+  [21, 'Each line runs from 0 to 60; the tick is the limit, 6.0, and 2 scores run past its end.', 'How unusual 0 to 60, limit 6.0'],
+] as const) {
+  test(`puts lot ${lot}'s score scale under the title on a phone, where the heads are hidden`, async ({ page }) => {
+    await serveApi(page)
+    await page.setViewportSize({ width: 375, height: 800 })
+    await page.goto(`/lots/${lot}`)
+    const figure = page.getByRole('region', { name: 'How unusual each wafer was' })
+
+    await expect(figure.locator('.ledger-scale')).toHaveText(scale)
+    await expect(figure.locator('.ledger-scale')).toBeVisible()
+    expect(await figure.locator('thead').evaluate((head) => head.getBoundingClientRect().width)).toBeLessThanOrEqual(1)
+    await expect(figure.locator('.figure-answer')).toHaveCount(0)
+    // the hidden head still gives a screen reader the scale, so the line for the eye is not read a second time
+    await expect(figure.getByRole('columnheader', { name: /How unusual/ })).toHaveText(head)
+    await expect(figure.locator('.ledger-scale')).toHaveAttribute('aria-hidden', 'true')
+  })
+}
+
+test('never leaves the lot\'s scale line\'s last word alone on a 320px phone', async ({ page }) => {
+  await serveApi(page)
+  await page.setViewportSize({ width: 320, height: 800 })
+  await page.goto('/lots/6')
+  const scale = page.getByRole('region', { name: 'How unusual each wafer was' }).locator('.ledger-scale')
+  await expect(scale).toBeVisible()
+  await page.evaluate(() => document.fonts.ready)
+
+  expect((await lastRenderedLine(scale)).split(/\s+/).length).toBeGreaterThan(1)
 })
 
 test('says why when a lot\'s runs do not load, and leaves no placeholder waiting in the header', async ({ page }) => {
@@ -700,6 +769,21 @@ test('defines the words the lot page uses, with the numbers of its drift rule', 
   await expect(words).toContainText('under 2.5')
   await expect(words).toContainText('a lot of 10')
   await expect(words).toContainText('fewer than 4 wafers')
+})
+
+test('names the wafer table for screen readers only, its column heads where its block starts', async ({ page }) => {
+  await serveApi(page)
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({ width, height: 800 })
+    await page.goto('/lots/6')
+    const table = page.getByRole('table', { name: 'Wafer by wafer' })
+    await expect(table).toBeVisible()
+    await expect(table.locator('caption')).toHaveClass(/visually-hidden/)
+    await expect(table.getByRole('columnheader').first()).toHaveText('Wafer')
+    const block = await table.locator('xpath=ancestor::div[contains(@class, "figure-table")]').boundingBox()
+    const head = await table.locator('thead').boundingBox()
+    expect(Math.abs((head?.y ?? 0) - (block?.y ?? 0)), `at ${width}`).toBeLessThan(1)
+  }
 })
 
 test("keys the lot chart's dots with a dot and lines its wafer table's decimal points up", async ({ page }) => {

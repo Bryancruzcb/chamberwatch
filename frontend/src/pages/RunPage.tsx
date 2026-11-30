@@ -162,7 +162,7 @@ function RunDetails({ run, onRelabeled }: { run: RunDetail; onRelabeled: () => v
           ? <ChannelLineup channels={run.channels} selected={selected} k={baseline.k} n={baseline.n} runZ={baseline.runZ} />
           : (
             // with no baseline there is no limit to line the channels up against, so the plain ranked list stands in
-            <Figure id="channels" title="Channels by rank" answer="There is no baseline, so there is no limit to line them up against." className="channels">
+            <Figure id="channels" title="Channels by rank" className="channels">
               <ChannelsTable channels={run.channels} selected={selected} />
             </Figure>
           ))}
@@ -239,11 +239,15 @@ function Lead({ text, first }: { text: string; first: string | null }) {
   )
 }
 
-/** How unusual the run was: its score as a big numeral beside its disc, one sentence, and the score on its line. */
+/**
+ * How unusual the run was: its score as a big numeral beside its disc, then the score on its line. A sentence between
+ * them says which rule caught a run that is out of range under the limit.
+ */
 function Verdict({ run, score, k }: { run: RunDetail; score: Score; k: number }) {
   const state = runDetailState(run)
   const end = verdictEnd(score.persistentZ, k)
   const z = formatAgainstLimit(score.persistentZ, k)
+  const sentence = describeVerdict(score, k)
   return (
     <section className="run-verdict" aria-labelledby="verdict-title">
       <h2 id="verdict-title" className="verdict-label">How unusual</h2>
@@ -251,7 +255,7 @@ function Verdict({ run, score, k }: { run: RunDetail; score: Score; k: number })
         <Disc state={state} size="ledger" />
         <span className="verdict-num">{z}</span>
       </p>
-      <p className="verdict-state">{describeVerdict(score, k)}</p>
+      {sentence !== null && <p className="verdict-state">{sentence}</p>}
       <ScoreLine
         z={score.persistentZ}
         k={k}
@@ -365,16 +369,16 @@ function ChannelFigure({ runId, channel }: { runId: number; channel: Channel }) 
       {/* while a newly picked channel's trace loads the last chart stays up, dimmed; the new holds wait for their own trace */}
       <Loaded resource={trace}>{(data) => <TraceChart trace={data} holds={data.channel === channel.channel ? channel.holds : []} />}</Loaded>
       <EvidenceTable phases={channel.phases} />
-      {channel.holds.length > 0 && <HoldsTable holds={channel.holds} longestHold={channel.longestHold} />}
+      {channel.holds.length > 0 && <HoldsTable holds={channel.holds} />}
       {channel.excursions.length > 0 && <ExcursionsTable excursions={channel.excursions} />}
     </Figure>
   )
 }
 
-function HoldsTable({ holds, longestHold }: { holds: readonly Hold[]; longestHold: number }) {
+function HoldsTable({ holds }: { holds: readonly Hold[] }) {
   const titleId = useId()
   return (
-    <TitledTable id={titleId} title={`Holds: one value reported longer than any good run held one on this channel (longest ${longestHold} samples)`}>
+    <TitledTable id={titleId} title="Holds: one value reported longer than any good run held one on this channel">
       <table aria-labelledby={titleId}>
         <thead>
           <tr>
@@ -420,43 +424,46 @@ function TitledTable({ id, title, children }: { id: string; title: string; child
 
 /**
  * Each phase's mean and spread against the good runs', with the z of each in bold. Each column of readings lines its
- * decimal points up where its values allow it (`alignedFormat`).
+ * decimal points up where its values allow it (`alignedFormat`). The column heads say what the table holds, so its name
+ * is for screen readers only.
  */
 function EvidenceTable({ phases }: { phases: readonly PhaseEvidence[] }) {
-  const titleId = useId()
   const mean = alignedFormat(phases.map((phase) => phase.mean))
   const goodMean = alignedFormat(phases.map((phase) => phase.goodMean))
   const spread = alignedFormat(phases.map((phase) => phase.sd))
   const goodSpread = alignedFormat(phases.map((phase) => phase.goodSd))
   return (
-    <TitledTable id={titleId} title="Phase statistics against the good runs">
-      <table aria-labelledby={titleId}>
-        <thead>
-          <tr>
-            <th scope="col">Phase</th>
-            <th scope="col" className="num">Mean</th>
-            <th scope="col" className="num">Good-run mean</th>
-            <th scope="col" className="num">z</th>
-            <th scope="col" className="num">Spread</th>
-            <th scope="col" className="num">Good-run spread</th>
-            <th scope="col" className="num">z</th>
-          </tr>
-        </thead>
-        <tbody>
-          {phases.map((phase) => (
-            <tr key={phase.phase}>
-              <th scope="row">{phase.phase}</th>
-              <td className="num">{mean(phase.mean)}</td>
-              <td className="num">{goodMean(phase.goodMean)}</td>
-              <td className="num strong">{formatZ(phase.meanZ)}</td>
-              <td className="num">{spread(phase.sd)}</td>
-              <td className="num">{goodSpread(phase.goodSd)}</td>
-              <td className="num strong">{formatZ(phase.sdZ)}</td>
+    <div className="figure-table">
+      <div className="table-wrap">
+        <table>
+          <caption className="visually-hidden">Phase statistics against the good runs</caption>
+          <thead>
+            <tr>
+              <th scope="col">Phase</th>
+              <th scope="col" className="num">Mean</th>
+              <th scope="col" className="num">Good-run mean</th>
+              <th scope="col" className="num">z</th>
+              <th scope="col" className="num">Spread</th>
+              <th scope="col" className="num">Good-run spread</th>
+              <th scope="col" className="num">z</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </TitledTable>
+          </thead>
+          <tbody>
+            {phases.map((phase) => (
+              <tr key={phase.phase}>
+                <th scope="row">{phase.phase}</th>
+                <td className="num">{mean(phase.mean)}</td>
+                <td className="num">{goodMean(phase.goodMean)}</td>
+                <td className="num strong">{formatZ(phase.meanZ)}</td>
+                <td className="num">{spread(phase.sd)}</td>
+                <td className="num">{goodSpread(phase.goodSd)}</td>
+                <td className="num strong">{formatZ(phase.sdZ)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
   )
 }
 

@@ -6,14 +6,12 @@ import {
   describeCatch,
   describeChannelTrace,
   describeClip,
-  describeDepthModel,
   describeDepthTrend,
-  describeEvidence,
   describeEveryWafer,
   describeFault,
-  describeLineup,
   describePrediction,
   describeRun,
+  describeScoreScale,
   describeWaferDepth,
   fileNameParts,
   formatAgainstLimit,
@@ -34,6 +32,7 @@ import {
   formatZ,
   MISSING,
   splitAround,
+  tieLastWords,
   tieUnits,
   waferHeadline,
 } from './format'
@@ -213,16 +212,6 @@ describe('format', () => {
     expect(describeDepthTrend(nineOnly)).toBe('By wafer 10, wafers etch 0.84 µm shallower than the first 3 of their lot, on average.')
   })
 
-  it('answers the depth model with its miss next to the two simpler guesses', () => {
-    const model = depthModelSchema.parse(fixture('depth-model.json'))
-
-    expect(describeDepthModel(model)).toBe(
-      'After each lot\'s first wafers, the telemetry misses a wafer\'s depth by 0.16 µm, against 0.21 µm for a guess from its place '
-      + 'in the lot and 0.71 µm from the lot\'s first wafers.',
-    )
-    expect(describeDepthModel({ ...model, methods: model.methods.filter((method) => method.method !== 'POSITION') })).toBeNull()
-  })
-
   it('notes the misses over every measured wafer for the guesses that can score them all', () => {
     const model = depthModelSchema.parse(fixture('depth-model.json'))
 
@@ -232,29 +221,16 @@ describe('format', () => {
     expect(describeEveryWafer({ ...model, methods: model.methods.filter((method) => method.method === 'FIRST_WAFERS') })).toBeNull()
   })
 
-  it('counts every rule that caught a run in one line, and says nothing for a run none caught', () => {
-    const score = { limitFlags: 25, deviationFlags: 0, stuckFlags: 0, persistentZ: 18.8, firstChannel: 'PlatenRFLoadCapacitor', firstTimeS: 407.2 }
-    const two = [channel('PlatenRFLoadCapacitor', { excursions: 21 }), channel('PlatenRFTuningCapacitor', { excursions: 4 })]
-
-    expect(describeEvidence(score, two)).toBe('25 excursions on 2 channels.')
-    expect(describeEvidence({ ...score, limitFlags: 1 }, two.slice(0, 1))).toBe('1 excursion on 1 channel.')
-    expect(describeEvidence({ ...score, deviationFlags: 2 }, [...two, channel('Pressure', { deviation: true }), channel('Gas4Flow', { deviation: true })]))
-      .toBe('25 excursions on 2 channels and a phase mean or spread off the good runs on 2 channels.')
-    expect(describeEvidence({ ...score, deviationFlags: 1, stuckFlags: 1 }, [...two, channel('Pressure', { deviation: true })]))
-      .toBe('25 excursions on 2 channels, a phase mean or spread off the good runs on 1 channel and 1 stuck value.')
-    expect(describeEvidence({ ...score, limitFlags: 0, stuckFlags: 1 }, [channel('HeliumBPPressure', { holds: 1 })])).toBe('1 stuck value.')
-    expect(describeEvidence({ ...score, limitFlags: 0 }, [])).toBeNull()
-  })
-
-  it('answers the depth map with the mean and how the edge compares with the center', () => {
+  // the stats beside the map print the mean and the site count, so the answer gives only the edge against the center
+  it('answers the depth map with how the edge compares with the center, and with nothing when too few sites compare', () => {
     const at = (xMm: number, depthUm: number) => ({
       pointNo: 1, locId: null, xUm: xMm * 1000, yUm: 0, preoxUm: 0, postoxUm: 0, postoxMeasured: true, stepheightUm: depthUm, depthUm,
     })
     const sites = [at(0, 44), at(20, 43), at(60, 42), at(90, 41.5)]
     const measurements = { set: 'NINE_POINT', points: 4, meanDepthUm: 42.63, sdDepthUm: 1.1, values: sites } as const
 
-    expect(describeWaferDepth(measurements)).toBe('42.63 µm deep on average across 4 sites. Sites near the edge etched 2.50 µm shallower than sites near the center.')
-    expect(describeWaferDepth({ ...measurements, points: 2, values: sites.slice(0, 2) })).toBe('42.63 µm deep on average across 2 sites.')
+    expect(describeWaferDepth(measurements)).toBe('Sites near the edge etched 2.50 µm shallower than sites near the center.')
+    expect(describeWaferDepth({ ...measurements, points: 2, values: sites.slice(0, 2) })).toBeNull()
     expect(describeWaferDepth({ ...measurements, points: 0, meanDepthUm: null, values: [] })).toBeNull()
   })
 
@@ -285,34 +261,18 @@ describe('format', () => {
     expect(waferHeadline(run, { ...measurements, points: 0, meanDepthUm: null, values: [] })).toBe('Wafer 5 of Lot\u00a06 has no 9-point measurements.')
   })
 
-  it('answers the prediction with its miss on this wafer and the lot\'s typical miss', () => {
+  // the strip labels the predicted and measured depths and keys the lot's typical miss, so a measured wafer needs no line
+  it('answers the prediction only for a wafer not measured in this set', () => {
     const depth = { runId: 55, set: 'EIGHTY_NINE_POINT', lotNo: 6, predictedUm: 43.64, measuredUm: 43.69, residualUm: -0.05, lambda: 31.6, lotRmseUm: 0.148 } as const
 
-    expect(describePrediction(depth)).toBe('The telemetry predicted 43.64 µm, 0.05 µm shallower than measured. Across lot 6 it typically misses by 0.15 µm.')
-    expect(describePrediction({ ...depth, residualUm: 0.12, lotRmseUm: null })).toBe('The telemetry predicted 43.64 µm, 0.12 µm deeper than measured.')
-    expect(describePrediction({ ...depth, measuredUm: null, residualUm: null, lotRmseUm: null }))
-      .toBe('The telemetry predicts 43.64 µm; this wafer was not measured in this set.')
-  })
-
-  it('answers the lineup with how many channels passed the limit and which went furthest', () => {
-    const scored = (name: string, persistentZ: number): Channel => ({ ...channel(name), persistentZ })
-    const channels = [scored('PlatenRFLoadCapacitor', 18.8), scored('PlatenRFTuningCapacitor', 6.9), scored('Gas1Flow', 2.2)]
-
-    expect(describeLineup(channels, 6)).toBe('2 of 3 channels went past the limit of 6.0. Platen RF load cap went furthest, to 18.8.')
-    expect(describeLineup([scored('Gas5Flow', 97795.1), scored('Gas1Flow', 2.2)], 6))
-      .toBe('1 of 2 channels went past the limit of 6.0. Gas 5 flow went furthest, to 97,795.')
-    // exactly at the limit is not past it
-    expect(describeLineup([scored('Gas7Flow', 3.56), scored('Gas1Flow', 6)], 6))
-      .toBe('No channel went past the limit of 6.0. The closest was Gas 1 flow, at 6.0.')
-    expect(describeLineup([], 6)).toBe('No channel was scored.')
+    expect(describePrediction(depth)).toBeNull()
+    expect(describePrediction({ ...depth, residualUm: 0.12, lotRmseUm: null })).toBeNull()
+    // the strip's own label prints the predicted depth, so the line says only why there is no measured mark
+    expect(describePrediction({ ...depth, measuredUm: null, residualUm: null })).toBe('This wafer was not measured in this set.')
+    expect(describePrediction({ ...depth, measuredUm: null, residualUm: null, lotRmseUm: null })).toBe('This wafer was not measured in this set.')
   })
 
   it('prints two decimals where one would print a value as the limit itself', () => {
-    const scored = (name: string, persistentZ: number): Channel => ({ ...channel(name), persistentZ })
-
-    expect(describeLineup([scored('Gas1Flow', 6.04), scored('Gas7Flow', 2.2)], 6))
-      .toBe('1 of 2 channels went past the limit of 6.0. Gas 1 flow went furthest, to 6.04.')
-    expect(describeLineup([scored('Gas1Flow', 5.96)], 6)).toBe('No channel went past the limit of 6.0. The closest was Gas 1 flow, at 5.96.')
     expect(formatAgainstLimit(6.04, 6)).toBe('6.04')
     expect(formatAgainstLimit(5.96, 6)).toBe('5.96')
     // exactly at the limit, and anywhere the one-decimal text already differs from it, nothing changes
@@ -322,24 +282,10 @@ describe('format', () => {
   })
 
   it('prints a score past 20 in full, never as a bound', () => {
-    const scored = (name: string, persistentZ: number): Channel => ({ ...channel(name), persistentZ })
-
     expect(formatAgainstLimit(20.01, 6)).toBe('20.0')
     expect(formatAgainstLimit(24.93, 6)).toBe('24.9')
     expect(formatAgainstLimit(99.9, 6)).toBe('99.9')
     expect(formatAgainstLimit(97795.1, 6)).toBe('97,795')
-    expect(describeLineup([scored('PlatenRFLoadCapacitor', 20.01), scored('Gas1Flow', 7)], 6))
-      .toBe('2 of 2 channels went past the limit of 6.0. Platen RF load cap went furthest, to 20.0.')
-    expect(describeLineup([scored('PlatenRFLoadCapacitor', 24.93), scored('Gas1Flow', 2)], 6))
-      .toBe('1 of 2 channels went past the limit of 6.0. Platen RF load cap went furthest, to 24.9.')
-    expect(describeLineup([scored('PlatenRFLoadCapacitor', 99.9), scored('Gas1Flow', 2)], 6))
-      .toBe('1 of 2 channels went past the limit of 6.0. Platen RF load cap went furthest, to 99.9.')
-  })
-
-  it('speaks of a run with one channel as the one channel', () => {
-    const scored = (name: string, persistentZ: number): Channel => ({ ...channel(name), persistentZ })
-
-    expect(describeLineup([scored('Gas1Flow', 7)], 6)).toBe('The one channel, Gas 1 flow, went past the limit of 6.0, to 7.0.')
   })
 
   it('marks a missing value', () => {
@@ -412,15 +358,15 @@ describe("the run page's numbers and notes", () => {
     expect(formatAgainstLimit(-1.2, 3)).toBe('-1.2')
   })
 
-  it("says what a channel's reading did, for the trace's answer", () => {
-    expect(describeChannelTrace(channel('Gas5Flow', { excursions: 3 }))).toBe('The reading left the good-run range 3 times, first at 1.0 s.')
-    expect(describeChannelTrace(channel('Gas5Flow', { excursions: 1 }))).toBe('The reading left the good-run range once, first at 1.0 s.')
-    expect(describeChannelTrace(channel('Pressure', { holds: 1 }))).toBe('The reading held one value longer than any good run once, first at 1.0 s.')
-    expect(describeChannelTrace(channel('Pressure', { excursions: 2, holds: 2 })))
-      .toBe('The reading left the good-run range 2 times, first at 1.0 s. It held one value longer than any good run 2 times, first at 1.0 s.')
+  it("says only what a clean-looking trace hides: a phase mean or spread that moved with the reading in its range", () => {
     expect(describeChannelTrace(channel('Pressure', { deviation: true })))
       .toBe('The reading stayed in the good-run range, but a phase mean or spread moved off the good runs.')
-    expect(describeChannelTrace(channel('Pressure'))).toBe('The reading stayed in the good-run range.')
+    // the rail counts excursions and stuck values and the leader times the first, so the trace needs no line for them
+    expect(describeChannelTrace(channel('Gas5Flow', { excursions: 3 }))).toBeNull()
+    expect(describeChannelTrace(channel('Pressure', { holds: 1 }))).toBeNull()
+    expect(describeChannelTrace(channel('Gas5Flow', { excursions: 1, deviation: true }))).toBeNull()
+    expect(describeChannelTrace(channel('Pressure', { holds: 2, deviation: true }))).toBeNull()
+    expect(describeChannelTrace(channel('Pressure'))).toBeNull()
   })
 
   it('notes what a fitted trace clips, a ramp at the start or stretches elsewhere', () => {
@@ -479,6 +425,14 @@ describe('formatShortScore', () => {
     expect(tieUnits('')).toBe('')
   })
 
+  it('keeps a sentence\'s last two words on one line, so a narrow line never leaves the last one alone', () => {
+    expect(tieLastWords('Each line runs from 0 to 25; the tick is the limit, 6.0.'))
+      .toBe('Each line runs from 0 to 25; the tick is the limit, 6.0.')
+    expect(tieLastWords('the limit')).toBe('the limit')
+    expect(tieLastWords('6.0.')).toBe('6.0.')
+    expect(tieLastWords('')).toBe('')
+  })
+
   it('cuts a file name after each underscore, the places a narrow column may break it', () => {
     expect(fileNameParts('Day_2024_08_01_Wafer_06')).toEqual(['Day_', '2024_', '08_', '01_', 'Wafer_', '06'])
     expect(fileNameParts('SIM-s7-L901-W05')).toEqual(['SIM-s7-L901-W05'])
@@ -525,6 +479,22 @@ describe('a column of readings', () => {
     expect([0, 2.5, 20].map(alignedFormat([0, null, 2.5, 20]))).toEqual(['0.0', '2.5', '20.0'])
     expect(alignedFormat([0, null])(0)).toBe('0')
     expect(alignedFormat([])(3.25)).toBe('3.25')
+  })
+})
+
+describe('the score scale a ledger states where its column heads are hidden', () => {
+  it('gives the end of the line, the limit when there is one, and the scores that run past the end', () => {
+    expect(describeScoreScale([4.2, 18.8, 24.9], 6)).toBe('Each line runs from 0 to 25; the tick is the limit, 6.0.')
+    expect(describeScoreScale([4.2, 18.8, 24.9], null)).toBe('Each line runs from 0 to 25.')
+    expect(describeScoreScale([9.4, 32.5, 97795.1], 6)).toBe('Each line runs from 0 to 60; the tick is the limit, 6.0, and 1 score runs past its end.')
+    expect(describeScoreScale([9.4, 9805.6, 97795.1], 6)).toBe('Each line runs from 0 to 60; the tick is the limit, 6.0, and 2 scores run past its end.')
+    // a line always reaches past the limit, so its tick shows
+    expect(describeScoreScale([1.2], 6)).toBe('Each line runs from 0 to 10; the tick is the limit, 6.0.')
+  })
+
+  it('says nothing when no score draws a line', () => {
+    expect(describeScoreScale([], 6)).toBeNull()
+    expect(describeScoreScale([], null)).toBeNull()
   })
 })
 

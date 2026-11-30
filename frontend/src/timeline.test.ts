@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { type Channel, runDetailSchema } from './api/schema'
-import { closestChannel, deviatingChannels, etchTimeline, positionIn, ticksBetween } from './timeline'
+import { closestChannel, deviatingChannels, etchTimeline, positionIn, ticksBetween, timelineKey } from './timeline'
 
 const fixtures = import.meta.glob('../e2e/fixtures/run-*.json', { eager: true, import: 'default' })
 
@@ -119,5 +119,19 @@ describe('timeline', () => {
 
     const clean = run(11)
     expect(etchTimeline(clean.detail.channels, clean.fromS, clean.toS).first).toBeNull()
+  })
+
+  it('keys the two kinds of mark only when the lanes draw both, and the fault whenever it is drawn', () => {
+    const excursions = run(55)
+    const onlyExcursions = etchTimeline(excursions.detail.channels, excursions.fromS, excursions.toS).lanes
+    const stuck = run(136)
+    const onlyHolds = etchTimeline(stuck.detail.channels, stuck.fromS, stuck.toS).lanes
+
+    expect(timelineKey(onlyExcursions, false)).toEqual([])
+    expect(timelineKey(onlyExcursions, true)).toEqual(['fault'])
+    expect(timelineKey(onlyHolds, true)).toEqual(['fault'])
+    expect(timelineKey([...onlyExcursions, ...onlyHolds], false)).toEqual(['excursion', 'hold'])
+    expect(timelineKey([...onlyExcursions, ...onlyHolds], true)).toEqual(['excursion', 'hold', 'fault'])
+    expect(timelineKey([], false)).toEqual([])
   })
 })

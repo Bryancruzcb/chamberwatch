@@ -61,7 +61,8 @@ export function PositionChart({
   title, label, positions, series, band = null, fit = null, baseline = null, zoneLabel = 'BASELINE', labelEnds = false, peak = false,
   formatValue, details,
 }: {
-  title: string
+  /** Left out where the key's first entry already names what the chart draws; `label` still names it to a screen reader. */
+  title?: string
   label: string
   positions: number
   series: readonly PositionSeries[]
@@ -131,7 +132,7 @@ export function PositionChart({
   return (
     <figure className="chart">
       <div className="chart-head">
-        <p className="chart-title">{title}</p>
+        {title !== undefined && <p className="chart-title">{title}</p>}
         {showKey && (
           <ul className="chart-key" aria-label="Key">
             {/* a series drawn as dots alone is keyed with a dot, so it never reads as a second line beside the fit */}

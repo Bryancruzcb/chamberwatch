@@ -61,7 +61,7 @@ export function LivePage() {
     <div className="sheet">
       <title>Live · ChamberWatch</title>
       <header className="answer">
-        {/* only the title is announced: it changes a few times a run, while the lead's clock changes on every poll */}
+        {/* only the title is announced: it changes a few times a run, while the stats' clock changes on every poll */}
         <p className="visually-hidden" role="status">{title ?? ''}</p>
         {session.kind === 'error'
           ? <h1>{title}</h1>
@@ -71,6 +71,8 @@ export function LivePage() {
                 <>
                   <h1>{tieUnits(answer.title)}</h1>
                   {answer.lead !== null && <p className="answer-next">{tieUnits(answer.lead)}</p>}
+                  {/* why the last recording stopped, the server's own words, under the lead they explain */}
+                  {live !== null && live.failure !== null && <p role="alert" className="state">{live.failure}</p>}
                 </>
               )}
         <details className="how live-how" open={howOpen}>
@@ -87,11 +89,11 @@ export function LivePage() {
       </header>
       <Figure id="live" title="The chamber now" busy={session.kind === 'loading'}>
         {session.kind === 'loading' && <span className="skel skel-stats" aria-hidden="true" />}
-        {session.kind === 'error' && <ErrorState title="Could not reach the chamber" message={session.error.message} onRetry={reload} />}
+        {session.kind === 'error' && <ErrorState message={session.error.message} onRetry={reload} />}
         {live !== null && (
           <>
             <dl className="stats">
-              <Stat label="Wafer" value={live.run ?? MISSING} compact detail={live.recording ? 'streaming' : 'idle'} />
+              <Stat label="Wafer" value={live.run ?? MISSING} compact />
               <Stat label="Step" value={live.state ?? MISSING} compact detail={`Cycle ${live.cycle} of 100`} />
               <Stat label="Samples" value={formatCount(live.samples)} detail={formatSeconds(live.timeS)} />
             </dl>
@@ -139,16 +141,9 @@ export function LivePage() {
   )
 }
 
-/** What the last recording came to: the run it stored, or why it stopped without one. */
+/** The run the last recording stored. A recording that stopped without one says why in the header instead. */
 function Outcome({ live }: { live: LiveSession }) {
-  if (live.failure !== null) {
-    return (
-      <Figure id="outcome" title="The last recording stopped" numbered={false}>
-        <p role="alert" className="state">{live.failure}</p>
-      </Figure>
-    )
-  }
-  if (live.stored === null) {
+  if (live.failure !== null || live.stored === null) {
     return null
   }
   const stored = live.stored
@@ -156,7 +151,7 @@ function Outcome({ live }: { live: LiveSession }) {
     <Figure
       id="outcome"
       title="The last wafer it recorded"
-      answer={<>It is a run like any other now: <Link to={`/runs/${stored.runId}`}>open its page</Link> to see what the detectors made of it.</>}
+      answer={<><Link to={`/runs/${stored.runId}`}>Open its page</Link> to see what the detectors made of it.</>}
     >
       <dl className="stats">
         <Stat label="Run" value={stored.run} compact detail={`${stored.reason} after ${formatCount(stored.samples)} samples`} />
