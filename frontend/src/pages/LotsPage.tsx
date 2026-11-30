@@ -13,7 +13,7 @@ import { Figure } from '../components/Figure'
 import { SourceSwitch } from '../components/SourceSwitch'
 import { AnswerSkeleton, EmptySource, ErrorState } from '../components/States'
 import {
-  describeDepthModel, describeDepthTrend, describeEveryWafer, formatConditioning, formatDate, formatDepthFeature, formatDepthMethod,
+  describeDepthTrend, describeEveryWafer, formatConditioning, formatDate, formatDepthFeature, formatDepthMethod,
   formatMicrons, formatShortScore, MISSING, splitAround, tieUnits,
 } from '../format'
 import { type GridRow, gridKinds, type LotGrid, lotGrid, rowSegments } from '../grid'
@@ -62,7 +62,7 @@ export function LotsPage() {
         {failed
           ? <h1>The lots did not load.</h1>
           : answer === null
-            ? <AnswerSkeleton name="Lots" />
+            ? <AnswerSkeleton name="Lots" lead={false} />
             : (
                 <>
                   <h1><KeepWhole text={tieUnits(answer.title)} phrase="out-of-range" /></h1>
@@ -79,7 +79,7 @@ export function LotsPage() {
           control={<SourceSwitch value={source} onChange={(next) => setParams(next === 'PUBLIC' ? {} : { source: next }, { replace: true })} />}
         >
           {lots.kind === 'error'
-            ? <ErrorState title="Could not load the lots" message={lots.error.message} onRetry={reloadLots} />
+            ? <ErrorState message={lots.error.message} onRetry={reloadLots} />
             : sourceLots === null
               ? <span className="skel skel-lots" aria-hidden="true" />
               : empty
@@ -271,7 +271,7 @@ function DriftReport({ report, baseline }: { report: DriftVsDepth; baseline: num
   const runsAt = (position: number) => report.positions.find((entry) => entry.position === position)?.runs ?? 0
   return (
     <>
-      {!measured && <p className="figure-note">Simulated wafers have no measured depth, so only the drift score is shown.</p>}
+      {!measured && <p className="figure-note">These wafers have no measured depth.</p>}
       <div className="chart-pair">
         <PositionChart
           title="Mean drift score"
@@ -370,9 +370,8 @@ function lossPoints(report: DriftVsDepth, set: MeasurementSet): PositionPoint[] 
  */
 function DepthModelFigure({ reference }: { reference: number | null }) {
   const [model, reload] = useResource('/api/reports/depth-model', depthModelSchema)
-  const answer = model.kind === 'ready' ? describeDepthModel(model.data) : null
   return (
-    <Figure id="depth-model" title="Depth predicted from the telemetry" answer={answer} busy={model.kind === 'loading'}>
+    <Figure id="depth-model" title="Depth predicted from the telemetry" busy={model.kind === 'loading'}>
       {model.kind === 'loading' && <span className="skel skel-charts" aria-hidden="true" />}
       {model.kind === 'error' && <ErrorState title="Could not load the depth model" message={model.error.message} onRetry={reload} />}
       {model.kind === 'ready' && <DepthModelReport model={model.data} reference={reference} />}

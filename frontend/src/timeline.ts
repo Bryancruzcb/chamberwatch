@@ -109,6 +109,19 @@ export function deviatingChannels(channels: readonly Channel[]): { shown: Channe
   return { shown: deviating.slice(0, MAX_LANES), hidden: Math.max(0, deviating.length - MAX_LANES) }
 }
 
+/** An entry of the timeline's key: one kind of mark on the lanes, or the fault's dashed line. */
+export type KeyEntry = Span['kind'] | 'fault'
+
+/**
+ * What the timeline's key names. The two kinds of mark only when the lanes draw both, since one kind alone is what the
+ * title already says; the fault's dashed line whenever it is drawn, since nothing else explains it.
+ */
+export function timelineKey(lanes: readonly Lane[], faultDrawn: boolean): readonly KeyEntry[] {
+  const kinds = new Set(lanes.flatMap((lane) => lane.spans.map((span) => span.kind)))
+  const marks: KeyEntry[] = kinds.has('excursion') && kinds.has('hold') ? ['excursion', 'hold'] : []
+  return faultDrawn ? [...marks, 'fault'] : marks
+}
+
 /** The channel that came closest to the limit, for a run where none left its range. */
 export function closestChannel(channels: readonly Channel[]): Channel | null {
   return channels.reduce<Channel | null>((best, channel) => (best === null || channel.persistentZ > best.persistentZ ? channel : best), null)

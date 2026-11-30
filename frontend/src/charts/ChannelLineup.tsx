@@ -2,7 +2,7 @@ import { type CSSProperties, useState } from 'react'
 import { Link } from 'react-router'
 import type { Channel } from '../api/schema'
 import { Figure } from '../components/Figure'
-import { describeLineup, formatChannelName, formatScore, formatShortAgainstLimit } from '../format'
+import { formatChannelName, formatScore, formatShortAgainstLimit } from '../format'
 import { describeHiddenChannels, splitLineup } from '../run'
 import { endClearsLimit, scoreLineEnd, startClearsLimit } from './scale'
 import { useWidth } from './useWidth'
@@ -49,7 +49,7 @@ export function ChannelLineup({ channels, selected, k, n, runZ }: {
   const endText = `${end}${past > 0 ? '+' : ''}`
   const nearStart = at(k) < NEAR_START
   return (
-    <Figure id="lineup" title="Every channel against the limit" answer={describeLineup(channels, k)} className="lineup">
+    <Figure id="lineup" title="Every channel against the limit" className="lineup">
       <div className="lineup-rows">
         <div className="lineup-row lineup-scale" aria-hidden="true">
           <span className="lineup-head">Channel</span>

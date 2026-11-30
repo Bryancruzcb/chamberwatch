@@ -43,7 +43,8 @@ test('says in a sentence how a flagged wafer did, with its key on the meta line 
   await expect(page.locator('.run-meta')).toContainText('Aug 1, 2024')
   const verdict = page.getByRole('region', { name: 'How unusual' })
   await expect(verdict.locator('.verdict-num')).toHaveText('18.8')
-  await expect(verdict.locator('.verdict-state')).toHaveText('Out of range: past the limit of 6.0')
+  // the h1 says out of range and the score line draws the score past the limit's tick, so no sentence repeats them
+  await expect(verdict.locator('.verdict-state')).toHaveCount(0)
   await expect(verdict.getByRole('img')).toHaveAttribute('aria-label', '18.8 on a scale from 0 to 25, with the limit at 6.0')
   // a figure beside the sentence, not a tile: no fill, no box, only the rule on its left
   await expect(verdict).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
@@ -61,7 +62,7 @@ test('prints a score just under the limit with the decimals that tell it from th
   const verdict = page.getByRole('region', { name: 'How unusual' })
 
   await expect(verdict.locator('.verdict-num')).toHaveText('5.96')
-  await expect(verdict.locator('.verdict-state')).toHaveText('In range: under the limit of 6.0')
+  await expect(verdict.locator('.verdict-state')).toHaveCount(0)
   await expect(verdict.getByRole('img')).toHaveAttribute('aria-label', /^5\.96 on a scale/)
 })
 
@@ -76,7 +77,9 @@ test('draws the lot above the heading, this wafer larger, each disc a link to it
   const here = strip.getByRole('link', { name: 'Lot 6, wafer 5: out of range, how unusual 18.8' })
   await expect(here).toHaveAttribute('aria-current', 'page')
   await expect(here).toHaveText('5')
-  await expect(strip.locator('.strip-here-label')).toHaveText('This wafer')
+  // no label over it: the disc is larger than the others and ringed, and the h1 under it names the wafer
+  await expect(strip.getByText('This wafer')).toHaveCount(0)
+  expect((await here.boundingBox())?.width ?? 0).toBeGreaterThan((await strip.getByRole('link', { name: /^Lot 6, wafer 6:/ }).boundingBox())?.width ?? 0)
   await expect(strip.locator('.strip-bracket')).toHaveText('Baseline')
   await expect(strip.locator('.strip-baseline').getByRole('link')).toHaveCount(3)
   await expect(strip.locator('.disc.baseline')).toHaveCount(0)
@@ -139,7 +142,12 @@ test('shows why a flagged wafer was flagged, along the etch', async ({ page }) =
   await expect(timeline.locator('.lane-score').first()).toHaveText('18.8, past the limit')
   await expect(timeline.locator('.lane-score.over .state-dot')).toHaveCount(2)
   await expect(timeline.locator('.lane-first')).toHaveText('First excursion, 407.2 s')
-  await expect(timeline.locator('.figure-answer')).toHaveText('25 excursions on 2 channels.')
+  // the two lanes and their red ticks are the count; no line under the title repeats it
+  await expect(timeline.locator('.figure-answer')).toHaveCount(0)
+  // each lane ends on its score with no column head over them: the verdict above names the scale
+  await expect(timeline).not.toContainText('How unusual')
+  // one kind of mark and no fault drawn: nothing for a key to tell apart
+  await expect(timeline.locator('.timeline-key')).toHaveCount(0)
   await expect(page.getByRole('heading', { level: 2, name: 'Platen RF load cap' })).toBeVisible()
   await expect(page.locator('figure.chart svg [data-kind="excursion"]')).toHaveCount(21)
 })
@@ -153,6 +161,22 @@ test('opens a lane\'s channel on the trace', async ({ page }) => {
   await expect(page.getByRole('heading', { level: 2, name: 'Platen RF tuning cap' })).toBeVisible()
 })
 
+test('keys both kinds of mark only when the lanes draw both', async ({ page }) => {
+  await serveApi(page)
+  const stuck = fixture('run-136.json').channels.find((channel: { channel: string }) => channel.channel === 'HeliumBPPressure').holds
+  await serveRun55(page, (run) => ({
+    ...run,
+    channels: (run.channels as { channel: string }[]).map((channel) => (channel.channel === 'PlatenRFTuningCapacitor'
+      ? { ...channel, holds: stuck.map((hold: object) => ({ ...hold, channel: channel.channel })) }
+      : channel)),
+  }))
+  await page.goto('/runs/55')
+  const timeline = page.getByRole('region', { name: 'When channels left their range' })
+
+  await expect(timeline.locator('[data-kind="hold"]')).toHaveCount(1)
+  await expect(timeline.locator('.timeline-key > span')).toHaveText(['excursion past the limit', 'stuck value'])
+})
+
 test('puts the measured depth of a flagged wafer next to its flags', async ({ page }) => {
   await serveApi(page)
   await page.goto('/runs/55')
@@ -162,9 +186,9 @@ test('puts the measured depth of a flagged wafer next to its flags', async ({ pa
 
   await page.goto('/runs/133')
   const timeline = page.getByRole('region', { name: 'When channels left their range' })
-  await expect(timeline).toContainText('172 excursions on 2 channels and a phase mean or spread off the good runs on 9 channels.')
+  await expect(timeline.locator('.figure-answer')).toHaveCount(0)
   await expect(timeline.locator('.lane-score').first()).toHaveText('98K, past the limit')
-  // the sentence counts what the timeline draws (two lanes) apart from the channels it cannot draw
+  // the lead counts what the timeline draws (two lanes) apart from the channels it cannot draw
   await expect(timeline.locator('.lane-name')).toHaveText(['Gas 5 flow', 'Foreline pressure'])
   await expect(page.locator('.run-lead')).toHaveText(
     'Gas 5 flow left its range first at 189.3 s. One other channel left its range too. 7 more channels were out of range on a phase mean or spread alone.',
@@ -192,9 +216,49 @@ test('lists the channels of a run caught only on a phase mean or spread, with no
   await expect(page.locator('.run-lead')).toContainText('Gas 1 flow was out of range on a phase mean or spread. 2 other channels were out of range too.')
   await expect(panel.locator('.lane-name')).toHaveText(['Gas 1 flow', 'Platen RF peak-to-peak', 'Fluorine 624.0 nm'])
   await expect(panel.locator('.lane-score')).toHaveCount(0)
-  await expect(panel).toContainText('A phase mean or spread off the good runs on 3 channels.')
-  await expect(panel).toContainText('No channel stayed past the limit or got stuck, so there is no moment to draw along the etch.')
+  // the title says what the three listed channels did; with all of them listed there is no note under the list
+  await expect(panel.locator('.figure-answer')).toHaveCount(0)
+  await expect(panel.locator('.figure-foot')).toHaveCount(0)
+  await expect(panel).not.toContainText('No channel stayed past the limit')
   await expect(page.getByRole('region', { name: 'Closest to the limit' })).toHaveCount(0)
+  // a trace with no red and no rail would look clean; only its line says what moved
+  await expect(page.locator('.trace-figure .figure-answer'))
+    .toHaveText('The reading stayed in the good-run range, but a phase mean or spread moved off the good runs.')
+})
+
+test('counts the channels caught on a phase mean or spread that the list leaves to the lineup', async ({ page }) => {
+  await serveApi(page)
+  const run = fixture('run-11.json')
+  const deviate = async (count: number) => {
+    const off = run.channels.slice(0, count).map((channel: { channel: string }) => channel.channel)
+    await page.route((url) => url.pathname === '/api/runs/11', (route) => route.fulfill({
+      json: {
+        ...run,
+        good: false,
+        assessment: { ...run.assessment, deviationFlags: count, firstChannel: off[0], firstTimeS: null },
+        channels: run.channels.map((channel: { channel: string }) => (off.includes(channel.channel) ? { ...channel, deviation: true } : channel)),
+      },
+    }))
+    await page.goto('/runs/11')
+    return page.getByRole('region', { name: 'Phase mean or spread off the good runs' })
+  }
+
+  const eight = await deviate(8)
+  await expect(eight.locator('.lane-name')).toHaveCount(6)
+  await expect(eight.locator('.figure-foot')).toHaveText('2 more channels are in the lineup.')
+  const seven = await deviate(7)
+  await expect(seven.locator('.figure-foot')).toHaveText('1 more channel is in the lineup.')
+})
+
+test('draws no timeline figure for a scored run with no channel, leaving the trace to say so', async ({ page }) => {
+  await serveApi(page)
+  const run = fixture('run-11.json')
+  await page.route((url) => url.pathname === '/api/runs/11', (route) => route.fulfill({ json: { ...run, channels: [] } }))
+  await page.goto('/runs/11')
+
+  await expect(page.getByRole('region', { name: 'Trace' })).toContainText('No channel of this run was scored.')
+  await expect(page.getByRole('region', { name: 'Closest to the limit' })).toHaveCount(0)
+  await expect(page.locator('.figure.numbered h2')).toHaveText(['Trace'])
 })
 
 test('reads one time slice at a time off the chart from the keyboard, in words the key explains', async ({ page }) => {
@@ -233,7 +297,8 @@ test('fits the trace past the start-up ramp and says what it clips; the whole re
   const ticks = trace.locator('figure.chart svg text.tick')
   const clipped = trace.locator('svg .chart-note').filter({ hasText: /^Below/ })
 
-  await expect(trace.locator('.figure-answer')).toHaveText('The reading left the good-run range 21 times, first at 407.2 s.')
+  // the rail counts the excursions and the leader times the first, so no line under the title repeats them
+  await expect(trace.locator('.figure-answer')).toHaveCount(0)
   await expect(clipped).toHaveText('Below 70 until 41.4 s; starts at 6.9')
   await expect(ticks.first()).toHaveText('70')
   await expect(trace.locator('svg .rail .chart-note')).toHaveText('21 excursions')
@@ -417,31 +482,35 @@ test('marks a good run the detectors left alone', async ({ page }) => {
 
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Wafer 1 of Lot 2 is in range.')
   await expect(page.locator('.run-meta')).toContainText('Baseline run')
-  await expect(page.locator('.verdict-state')).toHaveText('In range: under the limit of 6.0')
+  await expect(page.locator('.verdict-state')).toHaveCount(0)
   await expect(page.locator('.verdict-num')).toHaveText('5.5')
   await expect(page.locator('.run-lead'))
     .toContainText('No channel left the good-run range. This run is one of the good runs that range was learned from.')
   const closest = page.getByRole('region', { name: 'Closest to the limit' })
   await expect(closest.locator('.lane-name')).toHaveText('Platen RF load cap')
   await expect(closest.locator('.lane-score')).toHaveText('5.5, under the limit')
-  await expect(closest.locator('.figure-answer')).toHaveText('Platen RF load cap came closest to the limit of 6.0, at 5.5.')
+  // the lane prints the channel, its line against the limit and its score, so no line under the title repeats them
+  await expect(closest.locator('.figure-answer')).toHaveCount(0)
+  await expect(closest.locator('.score-line')).toBeVisible()
+  await expect(page.locator('.trace-figure .figure-answer')).toHaveCount(0)
   await expect(page.getByRole('region', { name: 'When channels left their range' })).toHaveCount(0)
-  // this wafer is a baseline wafer, so its label sits under it, clear of the bracket
+  // this wafer is a baseline wafer, inside the bracket, with nothing set under it
   const strip = page.getByRole('group', { name: 'Lot 2, wafer by wafer' })
-  await expect(strip).toHaveClass(/label-below/)
   await expect(strip.locator('.strip-baseline [aria-current="page"]')).toHaveText('1')
+  await expect(strip.getByText('This wafer')).toHaveCount(0)
 })
 
-test('keeps the first wafer\'s THIS WAFER label inside the strip on a phone', async ({ page }) => {
+test('keeps the first wafer\'s disc inside the strip on a phone, with no label over it', async ({ page }) => {
   await serveApi(page)
   for (const width of [375, 320]) {
     await page.setViewportSize({ width, height: 800 })
     await page.goto('/runs/11')
     const strip = page.getByRole('group', { name: 'Lot 2, wafer by wafer' })
-    await expect(strip.locator('.strip-here-label')).toHaveText('This wafer')
-    const label = await strip.locator('.strip-here-label').boundingBox()
+    await expect(strip.locator('[aria-current="page"]')).toBeVisible()
+    await expect(strip.getByText('This wafer')).toHaveCount(0)
+    const here = await strip.locator('[aria-current="page"]').boundingBox()
     const box = await strip.boundingBox()
-    expect(label?.x ?? 0, `at ${width}`).toBeGreaterThanOrEqual((box?.x ?? 0) - 0.5)
+    expect(here?.x ?? 0, `at ${width}`).toBeGreaterThanOrEqual((box?.x ?? 0) - 0.5)
   }
 })
 
@@ -506,7 +575,8 @@ test('puts the fault the simulator injected next to what the detectors caught', 
   const timeline = page.getByRole('region', { name: 'When channels left their range' })
   await expect(timeline.locator('.lane-name').first()).toHaveText('Gas 5 flow')
   await expect(timeline.locator('.lane-fault')).toHaveCount(2)
-  await expect(timeline).toContainText('fault put in, 187.9 s')
+  // the key names the dashed line; with only one kind of mark on the lanes it names no marks
+  await expect(timeline.locator('.timeline-key')).toHaveText('fault put in, 187.9 s')
   // the step change runs past the end of every scale, so it stops on an arrow and the verdict prints it in full
   await expect(page.locator('.verdict-num')).toHaveText('97,795')
   await expect(page.getByRole('region', { name: 'How unusual' }).getByRole('img')).toHaveAttribute('aria-label', /from 0 to 60.*runs past the end/)
@@ -538,17 +608,21 @@ test('shows a stuck sensor as a hold next to the fault the simulator injected', 
   await expect(timeline.locator('[data-kind="hold"]')).toHaveCount(1)
   await expect(timeline.locator('[data-kind="hold"]')).toHaveCSS('background-image', /repeating-linear-gradient/)
   await expect(timeline.locator('.lane-first')).toHaveText('Stuck from 498.8 s')
-  await expect(timeline).toContainText('1 stuck value.')
+  await expect(timeline.locator('.figure-answer')).toHaveCount(0)
+  await expect(timeline.locator('.timeline-key')).toHaveText('fault put in, 499.0 s')
   await expect(panel).toContainText('Sensor stuck')
   await expect(panel).toContainText('Helium backside pressure repeats its last reading for 6.6 s from 499.0 s.')
   // the hold is timed from the first sample of the value it repeats, which came just before the fault
   await expect(panel).toContainText('Yes. Helium backside pressure was named first, as the fault began.')
   const lineup = page.getByRole('region', { name: 'Every channel against the limit' })
   await expect(lineup.getByRole('listitem').filter({ hasText: 'Helium backside pressure' }).getByText('Stuck', { exact: true })).toBeVisible()
-  // a stuck value flags the run without any channel passing the limit
-  await expect(lineup.locator('.figure-answer')).toHaveText('No channel went past the limit of 6.0. The closest was Gas 7 flow, at 3.6.')
-  await expect(page.getByRole('table', { name: /^Holds:/ }).locator('tbody tr')).toHaveCount(1)
-  await expect(page.getByRole('table', { name: /^Holds:/ })).toContainText('34')
+  // a stuck value flags the run without any channel passing the limit: every row is a ring short of the line
+  await expect(lineup.locator('.figure-answer')).toHaveCount(0)
+  await expect(lineup.locator('.lineup-row.over')).toHaveCount(0)
+  // the title defines a hold; the longest one's length is the Samples column under it
+  const holds = page.getByRole('table', { name: 'Holds: one value reported longer than any good run held one on this channel', exact: true })
+  await expect(holds.locator('tbody tr')).toHaveCount(1)
+  await expect(holds.locator('tbody tr td').nth(5)).toHaveText('34')
   // the trace ticks the hold on its rail, since its reading barely moves
   await expect(page.locator('figure.chart svg [data-kind="hold"]')).toHaveCount(1)
   await expect(page.locator('figure.chart svg .chart-ann')).toHaveText('Stuck from 498.8 s')
@@ -570,7 +644,8 @@ test('lines the first ten channels up against the limit, shows the rest in place
   const lineup = page.getByRole('region', { name: 'Every channel against the limit' })
   const more = lineup.getByRole('button', { name: '21 more channels, all under 3.0' })
 
-  await expect(lineup.locator('.figure-answer')).toHaveText('2 of 31 channels went past the limit of 6.0. Platen RF load cap went furthest, to 18.8.')
+  // the two red rows past the line and the top row's 18.8 say what a line under the title would
+  await expect(lineup.locator('.figure-answer')).toHaveCount(0)
   await expect(lineup.getByRole('listitem')).toHaveCount(10)
   await expect(lineup.locator('.lineup-row.over')).toHaveCount(2)
   await expect(lineup.getByRole('listitem').first()).toContainText('Platen RF load cap')
@@ -646,11 +721,11 @@ test('lines an in-range run up in the detectors\' rank, with the open channel on
   await page.goto('/runs/11')
   const lineup = page.getByRole('region', { name: 'Every channel against the limit' })
 
-  // the rank is not by how unusual: the closest channel to the limit is not the first row, and the figure says why
-  await expect(lineup.locator('.figure-answer')).toHaveText('No channel went past the limit of 6.0. The closest was Platen RF load cap, at 5.5.')
+  // the rank is not by how unusual: the closest channel to the limit is not the first row, and the method says why
+  await expect(lineup.locator('.figure-answer')).toHaveCount(0)
   await expect(lineup.getByRole('listitem').first()).toContainText('Gas 1 flow')
   await expect(lineup.getByRole('listitem').first().getByRole('link')).toHaveAttribute('aria-current', 'true')
-  // the channel the answer names is drawn, in its rank, though it ranks past the first ten
+  // the channel with the largest score is drawn, in its rank, though it ranks past the first ten
   await expect(lineup.getByRole('listitem')).toHaveCount(11)
   await expect(lineup.getByRole('listitem').last()).toContainText('Platen RF load cap')
   await expect(lineup.getByRole('button', { name: '20 more channels, all under 3.0' })).toBeVisible()
@@ -768,19 +843,33 @@ test('lines up the decimal points of a phase column whose values are close, and 
   expect(peaks.filter((peak) => /,\d{3}\.\d$/.test(peak))).toEqual([])
 })
 
-test('titles the phase and holds tables above their scrolling boxes, so a title wraps to the phone, not the table', async ({ page }) => {
+test('titles the holds table above its scrolling box, so the title wraps to the phone, not the table', async ({ page }) => {
   await serveApi(page)
   await page.setViewportSize({ width: 375, height: 800 })
   await page.goto('/runs/136')
-  for (const name of [/^Holds: one value reported longer/, /^Phase statistics against the good runs$/]) {
-    const table = page.getByRole('table', { name })
+  const table = page.getByRole('table', { name: /^Holds: one value reported longer/ })
+  await expect(table).toBeVisible()
+  const title = page.locator(`#${await table.getAttribute('aria-labelledby')}`)
+  await expect(title).toHaveClass(/table-title/)
+  // the title sits outside the box that scrolls sideways, and inside the screen
+  expect(await title.evaluate((node) => node.closest('.table-wrap') === null)).toBe(true)
+  const box = await title.boundingBox()
+  expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(375 - 16 + 0.5)
+})
+
+test('names the phase table without printing the name over its column heads, and leaves no gap where it was', async ({ page }) => {
+  await serveApi(page)
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({ width, height: 800 })
+    await page.goto('/runs/55')
+    const table = page.getByRole('table', { name: 'Phase statistics against the good runs' })
     await expect(table).toBeVisible()
-    const title = page.locator(`#${await table.getAttribute('aria-labelledby')}`)
-    await expect(title).toHaveClass(/table-title/)
-    // the title sits outside the box that scrolls sideways, and inside the screen
-    expect(await title.evaluate((node) => node.closest('.table-wrap') === null)).toBe(true)
-    const box = await title.boundingBox()
-    expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(375 - 16 + 0.5)
+    await expect(table.locator('caption')).toHaveClass(/visually-hidden/)
+    await expect(table.getByRole('columnheader').first()).toHaveText('Phase')
+    // the column heads start where the table's block starts
+    const block = await table.locator('xpath=ancestor::div[contains(@class, "figure-table")]').boundingBox()
+    const head = await table.locator('thead').boundingBox()
+    expect(Math.abs((head?.y ?? 0) - (block?.y ?? 0)), `at ${width}`).toBeLessThan(1)
   }
 })
 
@@ -847,6 +936,8 @@ test('lists the channels by rank, with no limit to line them up against, when th
 
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Wafer 5 of Lot 6 was not scored.')
   await expect(page.locator('.run-lead')).toHaveText('There is no baseline yet, so no run has a score.')
+  // the lead says there is no baseline, so the list carries no line of its own about the limit
+  await expect(channels.locator('.figure-answer')).toHaveCount(0)
   await expect(page.getByRole('region', { name: 'Every channel against the limit' })).toHaveCount(0)
   await expect(page.getByRole('region', { name: 'How unusual' })).toHaveCount(0)
   await expect(channels.locator('tbody tr')).toHaveCount(31)

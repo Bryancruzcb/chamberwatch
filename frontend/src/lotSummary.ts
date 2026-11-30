@@ -1,5 +1,4 @@
 import type { DriftChannel, DriftState, Lot, Phase, RunRow } from './api/schema'
-import { formatBigScore, formatScore } from './format'
 import type { GridKinds } from './grid'
 import { capitalize, describeLots, describeWafers, listWords, type RunState, runState } from './summary'
 
@@ -13,10 +12,10 @@ export interface Answer {
 }
 
 /**
- * The Lots page's answer, from the lot list of one source: which lots hold the out-of-range runs, then what the other
- * lots ran. `scored` is false when the source has no baseline, so no run has a score and "none out of range" would
- * claim more than is known. Only the runs say which, so while they load, or if they fail, a source whose lots are all
- * clean gets no answer, or one that claims nothing about scoring. Null means wait.
+ * The Lots page's answer, from the lot list of one source: which lots hold the out-of-range runs. It has a lead only
+ * when the source has no baseline, the one thing the table cannot say. `scored` is false then, so no run has a score
+ * and "none out of range" would claim more than is known. Only the runs say which, so while they load, or if they
+ * fail, a source whose lots are all clean gets no answer, or one that claims nothing about scoring. Null means wait.
  */
 export function lotsAnswer(lots: readonly Lot[], scored: boolean | 'loading' | 'failed'): Answer | null {
   const n = lots.length
@@ -31,7 +30,6 @@ export function lotsAnswer(lots: readonly Lot[], scored: boolean | 'loading' | '
     }
   }
   const holding = lots.filter((lot) => lot.flaggedRuns > 0)
-  const others = lots.filter((lot) => lot.flaggedRuns === 0)
   const out = holding.reduce((sum, lot) => sum + lot.flaggedRuns, 0)
   if (holding.length === 0 && scored === 'loading') {
     return null
@@ -46,12 +44,8 @@ export function lotsAnswer(lots: readonly Lot[], scored: boolean | 'loading' | '
   const title = out === 1
     ? `${named} holds the one out-of-range run.`
     : `${named} ${holding.length === 1 ? 'holds' : 'hold'} all ${out} out-of-range runs.`
-  if (others.length === 0) {
-    return { title, lead: n === 1 ? null : 'Every lot has at least one.' }
-  }
-  const wafers = others.reduce((sum, lot) => sum + lot.runs, 0)
-  const rest = others.length === 1 ? 'The other lot ran' : `The other ${others.length} lots ran`
-  return { title, lead: `${rest} ${wafers} ${wafers === 1 ? 'wafer' : 'wafers'} with none out of range.` }
+  // the table under it prints each other lot's runs and its 0 out, so no lead repeats them
+  return { title, lead: null }
 }
 
 /** Which of the lot table's optional columns hold anything: a column of dashes alone is left out. */
@@ -290,18 +284,4 @@ export function describeWaferKey(kinds: GridKinds, baseline: number | null): str
         ? `${capitalize(describeWafers(Array.from({ length: baseline }, (_, index) => index + 1)))}, left of the dotted line, ${baseline === 1 ? 'is the baseline run' : 'are the baseline runs'}.`
         : 'A centre dot marks a baseline run.',
   ].filter((part) => part !== null).join(' ')
-}
-
-/**
- * The answer over a lot's score lines: its highest score and which wafer, then the scale every line shares. Null when
- * no wafer of the lot has a score.
- */
-export function describeLotScores(runs: readonly RunRow[], k: number, end: number, past: number): string | null {
-  const scored = runs.flatMap((run) => (run.score === null ? [] : [{ position: run.positionInLot, z: run.score.persistentZ }]))
-  const top = scored.reduce<(typeof scored)[number] | null>((best, entry) => (best === null || entry.z > best.z ? entry : best), null)
-  if (top === null) {
-    return null
-  }
-  return `The highest score is ${formatBigScore(top.z)}, wafer ${top.position}. Each line runs from 0 to ${end}; the tick is the limit, ${formatScore(k)}`
-    + `${past === 0 ? '' : `, and ${past} ${past === 1 ? 'score runs' : 'scores run'} past its end`}.`
 }

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { type Channel, runDetailSchema, type RunDetail, runsPageSchema, type Score } from './api/schema'
 import {
-  describeAlignmentNote, describeClosest, describeGap, describeHiddenChannels, describePhaseStarts, describeUnscored, describeVerdict, lotStrip, lotWafers, runDetailState, runHeadline, runTitle,
+  describeAlignmentNote, describeGap, describeHiddenChannels, describeMoreDeviating, describePhaseStarts, describeUnscored, describeVerdict, lotStrip, lotWafers, runDetailState, runHeadline,
+  runTitle,
   splitLineup,
 } from './run'
 
@@ -59,19 +60,19 @@ describe('the run page head', () => {
     expect(describeUnscored({ alignment: run55.alignment, baseline: run55.baseline })).toBe('It has no score under the current baseline.')
   })
 
-  it('states the verdict against the limit, and says which rule caught a run under it', () => {
-    expect(describeVerdict(score({ limitFlags: 25, persistentZ: 18.8 }), 6)).toBe('Out of range: past the limit of 6.0')
-    expect(describeVerdict(score({ persistentZ: 5.5 }), 6)).toBe('In range: under the limit of 6.0')
+  it('says which rule caught a run under the limit, and nothing the h1 and the score line already say', () => {
+    expect(describeVerdict(score({ limitFlags: 25, persistentZ: 18.8 }), 6)).toBeNull()
+    expect(describeVerdict(score({ persistentZ: 5.5 }), 6)).toBeNull()
     expect(describeVerdict(score({ stuckFlags: 1, persistentZ: 3.6 }), 6)).toBe('Out of range: a stuck sensor, under the limit of 6.0')
     expect(describeVerdict(score({ deviationFlags: 2, persistentZ: 4 }), 6)).toBe('Out of range on a phase mean or spread, under the limit of 6.0')
     // exactly at the limit is not past it
     expect(describeVerdict(score({ deviationFlags: 1, persistentZ: 6 }), 6)).toBe('Out of range on a phase mean or spread, under the limit of 6.0')
   })
 
-  it('names the closest channel of a run none left', () => {
-    expect(describeClosest(channel('PlatenRFLoadCapacitor', 1, 5.5168), 6)).toBe('Platen RF load cap came closest to the limit of 6.0, at 5.5.')
-    expect(describeClosest(channel('Gas1Flow', 1, 5.96), 6)).toBe('Gas 1 flow came closest to the limit of 6.0, at 5.96.')
-    expect(describeClosest(channel('Gas1Flow', 1, 2.2), null)).toBe('Gas 1 flow came closest, at 2.2.')
+  it('counts the channels caught on a phase mean or spread that the list leaves to the lineup, and only when there are some', () => {
+    expect(describeMoreDeviating(0)).toBeNull()
+    expect(describeMoreDeviating(1)).toBe('1 more channel is in the lineup.')
+    expect(describeMoreDeviating(3)).toBe('3 more channels are in the lineup.')
   })
 })
 

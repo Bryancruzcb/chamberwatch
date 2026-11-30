@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { type DriftChannel, type DriftState, driftVsDepthSchema, type Lot, lotDriftSchema, lotsSchema, type RunRow, runsPageSchema } from './api/schema'
 import {
-  describeHiddenDriftChannels, describeLotScores, describeRunsByPosition, describeWaferKey, driftCounts, driftWarns, fittedZ, lotHeadline, lotLead,
+  describeHiddenDriftChannels, describeRunsByPosition, describeWaferKey, driftCounts, driftWarns, fittedZ, lotHeadline, lotLead,
   lotColumns, lotsAnswer, splitDriftChannels, thinPositions,
 } from './lotSummary'
 
@@ -33,34 +33,20 @@ function lotOf(lotNo: number, runs: number, flaggedRuns: number): Lot {
 }
 
 describe('the Lots page answer', () => {
-  it('names the lots that hold every out-of-range run, then what the other lots ran', () => {
-    expect(lotsAnswer(publicLots, true)).toEqual({
-      title: 'Lots 6 to 9 hold all 15 out-of-range runs.',
-      lead: 'The other 6 lots ran 60 wafers with none out of range.',
-    })
-    expect(lotsAnswer(simulatedLots, true)).toEqual({
-      title: 'Lots 6, 7 and 901 hold all 8 out-of-range runs.',
-      lead: 'The other 8 lots ran 24 wafers with none out of range.',
-    })
+  // the table under the answer prints each other lot's runs and its 0 out, so no lead repeats them
+  it('names the lots that hold every out-of-range run, with no lead', () => {
+    expect(lotsAnswer(publicLots, true)).toEqual({ title: 'Lots 6 to 9 hold all 15 out-of-range runs.', lead: null })
+    expect(lotsAnswer(simulatedLots, true)).toEqual({ title: 'Lots 6, 7 and 901 hold all 8 out-of-range runs.', lead: null })
   })
 
   it('speaks of one lot, and of one run, in the singular', () => {
-    expect(lotsAnswer([lotOf(6, 10, 7), lotOf(7, 10, 0)], true)).toEqual({
-      title: 'Lot 6 holds all 7 out-of-range runs.',
-      lead: 'The other lot ran 10 wafers with none out of range.',
-    })
-    expect(lotsAnswer([lotOf(8, 10, 1), lotOf(9, 1, 0)], true)).toEqual({
-      title: 'Lot 8 holds the one out-of-range run.',
-      lead: 'The other lot ran 1 wafer with none out of range.',
-    })
+    expect(lotsAnswer([lotOf(6, 10, 7), lotOf(7, 10, 0)], true)).toEqual({ title: 'Lot 6 holds all 7 out-of-range runs.', lead: null })
+    expect(lotsAnswer([lotOf(8, 10, 1), lotOf(9, 1, 0)], true)).toEqual({ title: 'Lot 8 holds the one out-of-range run.', lead: null })
     expect(lotsAnswer([lotOf(6, 10, 7)], true)).toEqual({ title: 'Lot 6 holds all 7 out-of-range runs.', lead: null })
   })
 
   it('says so when every lot holds one, and when none does', () => {
-    expect(lotsAnswer([lotOf(1, 10, 2), lotOf(2, 10, 1)], true)).toEqual({
-      title: 'Lots 1 and 2 hold all 3 out-of-range runs.',
-      lead: 'Every lot has at least one.',
-    })
+    expect(lotsAnswer([lotOf(1, 10, 2), lotOf(2, 10, 1)], true)).toEqual({ title: 'Lots 1 and 2 hold all 3 out-of-range runs.', lead: null })
     expect(lotsAnswer(publicLots.map((lot) => ({ ...lot, flaggedRuns: 0 })), true))
       .toEqual({ title: 'None of the 10 lots has an out-of-range run.', lead: null })
     expect(lotsAnswer([lotOf(3, 10, 0)], true)).toEqual({ title: 'Lot 3 has no out-of-range run.', lead: null })
@@ -297,24 +283,5 @@ describe('the lot table key', () => {
     expect(describeWaferKey({ ...kinds, outOfRange: false, missing: false }, 1)).toBe('Ring: in range. Wafer 1, left of the dotted line, is the baseline run.')
     expect(describeWaferKey({ inRange: false, outOfRange: false, unmeasured: true, missing: false, baseline: false }, null))
       .toBe('Dashed ring: not scored or not aligned.')
-  })
-})
-
-describe('the lot scores answer', () => {
-  it('names the highest score and the scale every line shares', () => {
-    const top = lot6Runs.reduce((best, run) => ((run.score?.persistentZ ?? 0) > (best.score?.persistentZ ?? 0) ? run : best))
-
-    expect(describeLotScores(lot6Runs, 6, 25, 0))
-      .toBe(`The highest score is ${(top.score?.persistentZ ?? 0).toFixed(1)}, wafer ${top.positionInLot}. Each line runs from 0 to 25; the tick is the limit, 6.0.`)
-    expect(describeLotScores(lot6Runs, 6, 20, 1)).toMatch(/, and 1 score runs past its end\.$/)
-    expect(describeLotScores(lot6Runs, 6, 20, 2)).toMatch(/, and 2 scores run past its end\.$/)
-    // a step change prints in full, not to a tenth
-    expect(describeLotScores([{ ...top, score: top.score === null ? null : { ...top.score, persistentZ: 97795.1 } }], 6, 60, 1))
-      .toMatch(/^The highest score is 97,795, wafer /)
-  })
-
-  it('says nothing for a lot with no score', () => {
-    expect(describeLotScores(lot6Runs.map((run) => ({ ...run, score: null })), 6, 25, 0)).toBeNull()
-    expect(describeLotScores([], 6, 25, 0)).toBeNull()
   })
 })

@@ -1,6 +1,6 @@
 import { type Channel, isFlagged, type RunDetail, type RunRow, type Score } from './api/schema'
 import { baselinePrefix } from './baseline'
-import { formatChannelName, formatScore, formatSeconds, formatShortAgainstLimit, formatShortScore } from './format'
+import { formatScore, formatSeconds, formatShortScore } from './format'
 import { type RunState, runState } from './summary'
 
 // What the run page says about its run, and how it lays out the run's lot and channels. Only calculations: the page
@@ -83,16 +83,14 @@ export function describeAlignmentNote(note: string): string {
 }
 
 /**
- * The verdict's sentence beside its big numeral. A stuck value or a phase mean or spread can put a run out of range
- * while its score stays under the limit, and then the sentence says which.
+ * The verdict's sentence under its big numeral. A stuck value or a phase mean or spread can put a run out of range while
+ * its score stays under the limit, and then the sentence says which. Null otherwise: the `h1` says in or out of range,
+ * and the score line under the numeral draws the score against the limit.
  */
-export function describeVerdict(score: Score, k: number): string {
+export function describeVerdict(score: Score, k: number): string | null {
   const limit = formatScore(k)
-  if (!isFlagged(score)) {
-    return `In range: under the limit of ${limit}`
-  }
-  if (score.persistentZ > k) {
-    return `Out of range: past the limit of ${limit}`
+  if (!isFlagged(score) || score.persistentZ > k) {
+    return null
   }
   if (score.stuckFlags > 0) {
     return `Out of range: a stuck sensor, under the limit of ${limit}`
@@ -191,12 +189,12 @@ export interface LineupSplit {
 
 /**
  * The lineup's rows in the detectors' rank: the first ten, plus every channel past the limit k, the channel with the
- * largest score (the one the figure's answer names) and every channel that deviates or got stuck, wherever they rank;
- * then the rest behind a button, so nothing folded away is something the reader should see.
+ * largest score (the one the timeline names when no channel left its range) and every channel that deviates or got
+ * stuck, wherever they rank; then the rest behind a button, so nothing folded away is something the reader should see.
  */
 export function splitLineup(channels: readonly Channel[], k: number): LineupSplit {
   const ranked = [...channels].sort((a, b) => a.rank - b.rank)
-  // every channel tied for the largest score shows, so the one the answer names is among them whatever the order
+  // every channel tied for the largest score shows, so the one the timeline names is among them whatever the order
   const largest = Math.max(...channels.map((channel) => channel.persistentZ))
   const shows = (channel: Channel, index: number) => index < LINEUP_SHOWN
     || channel.persistentZ > k
@@ -218,9 +216,13 @@ export function describeHiddenChannels(hidden: readonly Channel[]): string {
   return hidden.length === 1 ? `1 more channel, under ${bound}` : `${hidden.length} more channels, all under ${bound}`
 }
 
-/** The answer of a run no channel left: which channel came closest to the limit, and how close. */
-export function describeClosest(channel: Channel, k: number | null): string {
-  const name = formatChannelName(channel.channel)
-  const score = formatShortAgainstLimit(channel.persistentZ, k)
-  return k === null ? `${name} came closest, at ${score}.` : `${name} came closest to the limit of ${formatScore(k)}, at ${score}.`
+/**
+ * The note under the list of a run caught only on a phase mean or spread, when the list stops short: how many more
+ * such channels the lineup holds. Null when the list shows them all.
+ */
+export function describeMoreDeviating(hidden: number): string | null {
+  if (hidden <= 0) {
+    return null
+  }
+  return hidden === 1 ? '1 more channel is in the lineup.' : `${hidden} more channels are in the lineup.`
 }

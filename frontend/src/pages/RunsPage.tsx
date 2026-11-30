@@ -98,7 +98,7 @@ export function RunsPage() {
         control={<SourceSwitch value={view.source} onChange={(next) => update({ source: next === 'PUBLIC' ? null : next, lot: null })} />}
       >
         {page.kind === 'error'
-          ? <ErrorState title="Could not load the runs" message={page.error.message} onRetry={reload} />
+          ? <ErrorState message={page.error.message} onRetry={reload} />
           : !ready || page.kind !== 'ready'
             ? <LotGridSkeleton source={view.source} />
             : summary.runs.length === 0

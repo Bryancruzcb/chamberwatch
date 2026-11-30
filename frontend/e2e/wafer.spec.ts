@@ -1,6 +1,11 @@
 import { expect, test } from '@playwright/test'
 import { serveApi } from './api.ts'
 
+/** Run 55's prediction as for a wafer not measured in the set: no measured depth and no miss of its own. */
+function unmeasuredDepth() {
+  return { runId: 55, set: 'EIGHTY_NINE_POINT', lotNo: 6, predictedUm: 43.6413705446842, measuredUm: null, residualUm: null, lambda: 31.6, lotRmseUm: 0.1476001165956597 }
+}
+
 test('opens a wafer on which of its edge and center etched deeper, then maps its 89 sites and switches to the 9-point set', async ({ page }) => {
   await serveApi(page)
   await page.goto('/runs/55/wafer')
@@ -10,10 +15,10 @@ test('opens a wafer on which of its edge and center etched deeper, then maps its
   await expect(page).toHaveTitle('Lot 6, wafer 5 depth · ChamberWatch')
   await expect(page.locator('.page-meta .run-key')).toHaveText('Day_2024_08_01_Wafer_05')
   await expect(page.getByRole('img', { name: /^Etch depth at 89 sites/ }).locator('[data-kind="site"]')).toHaveCount(89)
-  await expect(panel.locator('.figure-answer')).toHaveText(
-    '43.69 µm deep on average across 89 sites. Sites near the edge etched 6.45 µm deeper than sites near the center.',
-  )
+  // the stats beside the map print the mean and the sites, so the answer gives only the edge against the center
+  await expect(panel.locator('.figure-answer')).toHaveText('Sites near the edge etched 6.45 µm deeper than sites near the center.')
   await expect(panel.locator('.wafer-facts')).toContainText('Mean43.69 µm')
+  await expect(panel.locator('.wafer-facts')).toContainText('Sites89')
   await expect(panel.locator('.wafer-facts')).toContainText('Range11.57 µm')
 
   // the set is chosen in the figure's head, beside the title it changes
@@ -22,9 +27,7 @@ test('opens a wafer on which of its edge and center etched deeper, then maps its
   await expect(page).toHaveURL(/set=NINE_POINT/)
   await expect(page.getByRole('img', { name: /^Etch depth at 9 sites/ }).locator('[data-kind="site"]')).toHaveCount(9)
   // nine sites sit on a center point and two rings of four; the comparison never splits a ring
-  await expect(panel.locator('.figure-answer')).toHaveText(
-    '40.50 µm deep on average across 9 sites. Sites near the edge etched 0.98 µm deeper than sites near the center.',
-  )
+  await expect(panel.locator('.figure-answer')).toHaveText('Sites near the edge etched 0.98 µm deeper than sites near the center.')
   await expect(page.locator('[data-kind="profile-end"]')).toHaveText(['39.16 µm', '42.53 µm'])
 })
 
@@ -61,11 +64,23 @@ test('puts the depth the telemetry predicts next to the measured depth', async (
   await page.goto('/runs/55/wafer')
   const panel = page.getByRole('region', { name: 'Predicted from the telemetry' })
 
-  await expect(panel.locator('.figure-answer')).toHaveText(
-    'The telemetry predicted 43.64 µm, 0.05 µm shallower than measured. Across lot 6 it typically misses by 0.15 µm.',
-  )
   await expect(panel.getByRole('img')).toHaveAttribute('aria-label', 'Predicted 43.64 µm, typically within 0.15 µm; measured 43.69 µm.')
+  // the strip labels both depths and keys the lot's typical miss, so a measured wafer has no line under the title
+  await expect(panel.locator('.strip-label')).toHaveText(['Predicted 43.64 µm', 'Measured 43.69 µm'])
+  await expect(panel.locator('.strip-key')).toHaveText("the lot's typical miss, ± 0.15 µm")
+  await expect(panel.locator('.figure-answer')).toHaveCount(0)
   expect(await page.locator('.figure.numbered h2').allTextContents()).toEqual(['Etch depth across the wafer', 'Predicted from the telemetry'])
+})
+
+test('says why the strip has no measured mark when the wafer was not measured in the set', async ({ page }) => {
+  await serveApi(page)
+  await page.route((url) => url.pathname === '/api/runs/55/depth', (route) => route.fulfill({ json: unmeasuredDepth() }))
+  await page.goto('/runs/55/wafer')
+  const panel = page.getByRole('region', { name: 'Predicted from the telemetry' })
+
+  // the strip's label prints the predicted depth, so the line under the title gives only the reason
+  await expect(panel.locator('.figure-answer')).toHaveText('This wafer was not measured in this set.')
+  await expect(panel.locator('.strip-label')).toHaveText(['Predicted 43.64 µm'])
 })
 
 test('says so when a wafer has no measurements in the set', async ({ page }) => {
@@ -154,13 +169,15 @@ test('gives no prediction answer while the next set\'s prediction loads, and dim
   const held = new Promise<void>((resolve) => {
     release = resolve
   })
+  // the 89-point prediction is for a wafer not measured, the one case with a line under the title
+  await page.route((url) => url.pathname === '/api/runs/55/depth' && url.searchParams.get('set') !== 'NINE_POINT', (route) => route.fulfill({ json: unmeasuredDepth() }))
   await page.route((url) => url.pathname === '/api/runs/55/depth' && url.searchParams.get('set') === 'NINE_POINT', async (route) => {
     await held
     await route.fallback()
   })
   await page.goto('/runs/55/wafer')
   const predicted = page.getByRole('region', { name: 'Predicted from the telemetry' })
-  await expect(predicted.locator('.figure-answer')).toContainText('43.64')
+  await expect(predicted.locator('.figure-answer')).toHaveText('This wafer was not measured in this set.')
 
   await page.getByRole('group', { name: 'Measurement set' }).getByRole('button', { name: '9-point', exact: true }).click()
   await expect(predicted.locator('.figure-answer')).toHaveCount(0)

@@ -15,11 +15,11 @@ import { ScoreLine } from '../components/ScoreLine'
 import { Segmented } from '../components/Segmented'
 import { ErrorState } from '../components/States'
 import {
-  alignedFormat, formatAgainstLimit, formatChannelName, formatConditioning, formatDate, formatDriftState, formatScore, formatSeconds, formatShortScore, formatValue, formatZ,
-  MISSING, tieUnits,
+  alignedFormat, describeScoreScale, formatAgainstLimit, formatChannelName, formatConditioning, formatDate, formatDriftState, formatScore, formatSeconds, formatShortScore, formatValue, formatZ,
+  MISSING, tieLastWords, tieUnits,
 } from '../format'
 import {
-  describeHiddenDriftChannels, describeLotScores, driftCounts, driftWarns, fittedZ, lotHeadline, lotLead, splitDriftChannels,
+  describeHiddenDriftChannels, driftCounts, driftWarns, fittedZ, lotHeadline, lotLead, splitDriftChannels,
 } from '../lotSummary'
 import { lotWafers } from '../run'
 import { leftNoRange, runState } from '../summary'
@@ -164,7 +164,7 @@ function LotDetails({ drift, phase, onPhase, onReference }: {
           <Link to={withSource(`/?lot=${lot.id}`, lot.source)}>Show them in the runs table</Link>
         </p>
       </header>
-      <Figure id="lot-wafers" title="How unusual each wafer was" answer={runs.kind === 'ready' && runs.data.baseline !== null ? scoresAnswer(runs.data.runs, runs.data.baseline.k) : undefined}>
+      <Figure id="lot-wafers" title="How unusual each wafer was">
         {runs.kind === 'loading' && <span className="skel skel-ledger" aria-hidden="true" />}
         {runs.kind === 'error' && <ErrorState title="Could not load the lot's runs" message={runs.error.message} onRetry={reloadRuns} />}
         {runs.kind === 'ready' && (runs.data.baseline === null
@@ -194,72 +194,76 @@ function LotDetails({ drift, phase, onPhase, onReference }: {
   )
 }
 
-function scoresAnswer(runs: readonly RunRow[], k: number): string | null {
-  const { end, past } = scoreLineEnd(runs.flatMap((run) => (run.score === null ? [] : [run.score.persistentZ])), k)
-  return describeLotScores(runs, k, end, past)
-}
-
-/** Every wafer of the lot in the runs table's ledger style: its state as a disc and words, its score on one shared line. */
+/**
+ * Every wafer of the lot in the runs table's ledger style: its state as a disc and words, its score on one shared line.
+ * The scale is in the column head, and in a line over the table at the widths that hide the heads.
+ */
 function LotRunsTable({ lotNo, runs, k }: { lotNo: number; runs: readonly RunRow[]; k: number }) {
   const ordered = [...runs].sort((a, b) => a.positionInLot - b.positionInLot)
-  const { end } = scoreLineEnd(ordered.flatMap((run) => (run.score === null ? [] : [run.score.persistentZ])), k)
+  const scores = ordered.flatMap((run) => (run.score === null ? [] : [run.score.persistentZ]))
+  const { end } = scoreLineEnd(scores, k)
+  const scale = describeScoreScale(scores, k)
   return (
-    <div className="ledger-scroll">
-      <table className="ledger runs-table lot-runs">
-        <caption className="visually-hidden">{`The wafers of Lot ${lotNo}`}</caption>
-        <thead>
-          <tr>
-            <th scope="col">Wafer</th>
-            <th scope="col">State</th>
-            <th scope="col">
-              How unusual
-              <span className="th-scale">{` 0 to ${end}, limit ${formatScore(k)}`}</span>
-            </th>
-            <th scope="col">First channel</th>
-            <th scope="col" className="num">Left at</th>
-            <th scope="col" className="num">Excursions</th>
-          </tr>
-        </thead>
-        <tbody>
-          {ordered.map((run) => {
-            const state = runState(run)
-            const empty = leftNoRange(run)
-            return (
-              <tr key={run.id} data-kind="lot-run">
-                <td className="c-wafer">
-                  <Link to={`/runs/${run.id}`}>
-                    <span className="visually-hidden">{`Lot ${lotNo}, `}</span>
-                    {`Wafer ${run.positionInLot}`}
-                  </Link>
-                </td>
-                <td className="c-state">
-                  <span className="state-cell">
-                    <Disc state={state} size="ledger" />
-                    <span>{STATE_WORDS[state]}</span>
-                    <Words run={run} />
-                  </span>
-                </td>
-                <td className="c-z">
-                  {run.score === null
-                    ? MISSING
-                    : (
-                        <span className="score-cell">
-                          <span className="score-num">{formatShortScore(run.score.persistentZ)}</span>
-                          <ScoreLine z={run.score.persistentZ} k={k} end={end} out={state === 'out'} />
-                        </span>
-                      )}
-                </td>
-                <td className="c-chan" data-label="First channel" data-empty={empty || undefined}>
-                  {run.score?.firstChannel === undefined || run.score.firstChannel === null ? MISSING : formatChannelName(run.score.firstChannel)}
-                </td>
-                <td className="num c-at" data-label="Left at" data-empty={empty || undefined}>{formatSeconds(run.score?.firstTimeS ?? null)}</td>
-                <td className="num c-out" data-label="Excursions">{run.score?.limitFlags ?? MISSING}</td>
-              </tr>
-            )
-          })}
-        </tbody>
-      </table>
-    </div>
+    <>
+      {/* for the eye only: the column head, clipped but still read, gives a screen reader the scale at every width */}
+      {scale !== null && <p className="figure-note ledger-scale" aria-hidden="true">{tieLastWords(scale)}</p>}
+      <div className="ledger-scroll">
+        <table className="ledger runs-table lot-runs">
+          <caption className="visually-hidden">{`The wafers of Lot ${lotNo}`}</caption>
+          <thead>
+            <tr>
+              <th scope="col">Wafer</th>
+              <th scope="col">State</th>
+              <th scope="col">
+                How unusual
+                <span className="th-scale">{` 0 to ${end}, limit ${formatScore(k)}`}</span>
+              </th>
+              <th scope="col">First channel</th>
+              <th scope="col" className="num">Left at</th>
+              <th scope="col" className="num">Excursions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {ordered.map((run) => {
+              const state = runState(run)
+              const empty = leftNoRange(run)
+              return (
+                <tr key={run.id} data-kind="lot-run">
+                  <td className="c-wafer">
+                    <Link to={`/runs/${run.id}`}>
+                      <span className="visually-hidden">{`Lot ${lotNo}, `}</span>
+                      {`Wafer ${run.positionInLot}`}
+                    </Link>
+                  </td>
+                  <td className="c-state">
+                    <span className="state-cell">
+                      <Disc state={state} size="ledger" />
+                      <span>{STATE_WORDS[state]}</span>
+                      <Words run={run} />
+                    </span>
+                  </td>
+                  <td className="c-z">
+                    {run.score === null
+                      ? MISSING
+                      : (
+                          <span className="score-cell">
+                            <span className="score-num">{formatShortScore(run.score.persistentZ)}</span>
+                            <ScoreLine z={run.score.persistentZ} k={k} end={end} out={state === 'out'} />
+                          </span>
+                        )}
+                  </td>
+                  <td className="c-chan" data-label="First channel" data-empty={empty || undefined}>
+                    {run.score?.firstChannel === undefined || run.score.firstChannel === null ? MISSING : formatChannelName(run.score.firstChannel)}
+                  </td>
+                  <td className="num c-at" data-label="Left at" data-empty={empty || undefined}>{formatSeconds(run.score?.firstTimeS ?? null)}</td>
+                  <td className="num c-out" data-label="Excursions">{run.score?.limitFlags ?? MISSING}</td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+    </>
   )
 }
 
@@ -412,9 +416,9 @@ function DriftFigure({ channel, rule, phase, reference, referenceWafers }: {
       label: `Fit through wafer ${last.position}`,
     }
   return (
-    <Figure id="drift" title={formatChannelName(channel.channel)} control={<DriftWord state={channel.state} />} answer={explain(channel, rule, reference)}>
+    // the sentence under the title gives the verdict, and the key's first entry names the series, so neither is repeated
+    <Figure id="drift" title={formatChannelName(channel.channel)} answer={explain(channel, rule, reference)}>
       <PositionChart
-        title={`${phase} phase mean`}
         label={`${phase} phase mean of ${formatChannelName(channel.channel)} by wafer position`}
         positions={positions}
         series={[{
@@ -437,7 +441,8 @@ function DriftFigure({ channel, rule, phase, reference, referenceWafers }: {
       />
       <div className="table-wrap figure-table">
         <table className="drift-points">
-          <caption>Wafer by wafer</caption>
+          {/* the first column and its rows say the table goes wafer by wafer, so its name is for screen readers */}
+          <caption className="visually-hidden">Wafer by wafer</caption>
           <thead>
             <tr>
               <th scope="col">Wafer</th>

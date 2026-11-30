@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 import { serveApi } from './api.ts'
-import { limitEdgesByColumn } from './locators.ts'
+import { lastRenderedLine, limitEdgesByColumn } from './locators.ts'
 
 test.beforeEach(async ({ page }) => {
   await serveApi(page)
@@ -34,11 +34,18 @@ test('opens on the answer: how many runs are out of range, where, and which lot 
   await expect(page.locator('.answer-next')).toHaveText('Start with Lot 6: wafers 4 to 10 of 10 are out.')
   await expect(page.getByRole('tab', { name: /Needs a look/ })).toHaveAttribute('aria-selected', 'true')
   const channels = page.getByRole('region', { name: 'Which channel left its range first' })
-  await expect(channels.locator('.figure-answer')).toHaveText('Platen RF load cap in 10 of the 15 runs and Platen RF tuning cap in 5.')
+  // the group heads, largest first, say which channel and how often: no sentence over them says it again
+  await expect(channels.locator('.figure-answer')).toHaveCount(0)
+  await expect(channels.getByRole('heading', { level: 3 })).toHaveText(['Platen RF load cap 10 of 15', 'Platen RF tuning cap 5 of 15'])
   const ledger = page.getByRole('region', { name: 'Out-of-range runs, by lot' })
   await expect(ledger.locator('.ledger-lot-name')).toHaveText(['Lot 6', 'Lot 7', 'Lot 8', 'Lot 9'])
   await expect(ledger.locator('#lot-6 ~ tr')).toHaveCount(7)
-  await expect(page.getByText('Lots 1 to 5 and 10: 60 wafers, none out of range.')).toBeVisible()
+  // the map's Out column already reads 0 for the clean lots, so no line under the figures lists them
+  const map = page.getByRole('region', { name: 'Every wafer, lot by lot' })
+  await expect(map.getByRole('row', { name: /^Lot 1\b/ }).locator('td.map-out')).toHaveText('0')
+  await expect(map.getByRole('row', { name: /^Lot 10\b/ }).locator('td.map-out')).toHaveText('0')
+  await expect(page.getByText(/none out of range/)).toHaveCount(0)
+  await expect(page.locator('.clean-line')).toHaveCount(0)
 })
 
 test('numbers the figures in page order, leaving no gap for one that is absent', async ({ page }) => {
@@ -195,7 +202,8 @@ test('keys the map and the ledger without a limit when there is no baseline', as
   await expect(grid.locator('.map-key')).toContainText('Out of range, with its how-unusual score.')
   await expect(grid.locator('.map-key')).not.toContainText('limit')
   const ledger = page.getByRole('region', { name: 'Out-of-range runs, by lot' })
-  await expect(ledger.locator('.figure-answer')).toHaveText('The highest score is 24.9, Lot 6 wafer 6. Each line runs from 0 to 25.')
+  await expect(ledger.locator('.figure-answer')).toHaveCount(0)
+  await expect(ledger.getByRole('columnheader', { name: /How unusual/ })).toHaveText('How unusual 0 to 25')
   await expect(ledger.locator('.sl-limit')).toHaveCount(0)
   await expect(page.getByText('The words this page uses')).toHaveCount(0)
 })
@@ -437,6 +445,8 @@ test('clusters each first channel\'s runs by lot, each disc a link to its run', 
   const figure = page.getByRole('region', { name: 'Which channel left its range first' })
   const load = figure.getByRole('region', { name: 'Platen RF load cap' })
 
+  // the map key above already says a red disc is out of range; in the map the number is a score, here a wafer
+  await expect(figure.locator('.figure-note')).toHaveText('The number in each disc is its wafer.')
   await expect(load.getByRole('heading', { level: 3 })).toHaveText('Platen RF load cap 10 of 15')
   await expect(load.locator('.disc')).toHaveCount(10)
   await expect(load.locator('.cluster-lot')).toHaveText(['Lot 6', 'Lot 7', 'Lot 8', 'Lot 9'])
@@ -448,7 +458,10 @@ test('puts every out-of-range run on one score scale and one time scale', async 
   await page.goto('/')
   const ledger = page.getByRole('region', { name: 'Out-of-range runs, by lot' })
 
-  await expect(ledger.locator('.figure-answer')).toHaveText('The highest score is 24.9, Lot 6 wafer 6. Each line runs from 0 to 25; the tick is the limit, 6.0.')
+  // the row prints the highest score; the column head prints the scale, and no line under the title repeats either
+  await expect(ledger.locator('.figure-answer')).toHaveCount(0)
+  await expect(ledger.getByRole('columnheader', { name: /How unusual/ })).toHaveText('How unusual 0 to 25, limit 6.0')
+  await expect(ledger.locator('.ledger-scale')).toBeHidden()
   await expect(ledger.getByRole('columnheader', { name: /Left at/ })).toContainText('0 to 600 s')
   const lot6 = ledger.locator('#lot-6 ~ tr')
   await expect(lot6.first()).toContainText('Wafer 4')
@@ -461,6 +474,60 @@ test('puts every out-of-range run on one score scale and one time scale', async 
   const limits = await ledger.locator('.sl-limit').evaluateAll((ticks) => ticks.map((tick) => Math.round(tick.getBoundingClientRect().x)))
   expect(limits).toHaveLength(15)
   expect(new Set(limits).size).toBe(1)
+})
+
+// the score head may wrap, so the scale in it never sets the column's width: the cells do, and the ledger fits
+for (const [source, width] of [['', 920], ['?source=SYNTHETIC', 960]] as const) {
+  test(`fits the ledger without sideways scroll at ${width}px${source === '' ? '' : ', simulated'}, its score head on one line at 1280px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 })
+    await page.goto(`/${source}`)
+    const ledger = page.getByRole('region', { name: 'Out-of-range runs, by lot' })
+    const scroll = ledger.locator('.ledger-scroll')
+    await expect(ledger.locator('.ledger-run').first()).toBeVisible()
+    await page.evaluate(() => document.fonts.ready)
+
+    const fit = await scroll.evaluate((box) => ({ scroll: box.scrollWidth, client: box.clientWidth }))
+    expect(fit.scroll).toBe(fit.client)
+
+    await page.setViewportSize({ width: 1280, height: 800 })
+    const head = ledger.getByRole('columnheader', { name: /How unusual/ })
+    const lines = await head.evaluate((th) => {
+      const range = document.createRange()
+      range.selectNodeContents(th)
+      return new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size
+    })
+    expect(lines).toBe(1)
+  })
+}
+
+// a phone hides the ledger's column heads, so there, and only there, one line under the title gives the scale
+for (const [source, scale, head] of [
+  ['', 'Each line runs from 0 to 25; the tick is the limit, 6.0.', 'How unusual 0 to 25, limit 6.0'],
+  ['?source=SYNTHETIC', 'Each line runs from 0 to 60; the tick is the limit, 6.0, and 2 scores run past its end.', 'How unusual 0 to 60, limit 6.0'],
+] as const) {
+  test(`puts the ledger's scale under its title on a phone, where its heads are hidden${source === '' ? '' : ', simulated'}`, async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 800 })
+    await page.goto(`/${source}`)
+    const ledger = page.getByRole('region', { name: 'Out-of-range runs, by lot' })
+
+    await expect(ledger.locator('.ledger-scale')).toHaveText(scale)
+    await expect(ledger.locator('.ledger-scale')).toBeVisible()
+    expect(await ledger.locator('thead').evaluate((head) => head.getBoundingClientRect().width)).toBeLessThanOrEqual(1)
+    await expect(ledger.locator('.figure-answer')).toHaveCount(0)
+    // the hidden head still gives a screen reader the scale, so the line for the eye is not read a second time
+    await expect(ledger.getByRole('columnheader', { name: /How unusual/ })).toHaveText(head)
+    await expect(ledger.locator('.ledger-scale')).toHaveAttribute('aria-hidden', 'true')
+  })
+}
+
+test('never leaves the scale line\'s last word alone on a 320px phone', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 })
+  await page.goto('/')
+  const scale = page.getByRole('region', { name: 'Out-of-range runs, by lot' }).locator('.ledger-scale')
+  await expect(scale).toBeVisible()
+  await page.evaluate(() => document.fonts.ready)
+
+  expect((await lastRenderedLine(scale)).split(/\s+/).length).toBeGreaterThan(1)
 })
 
 test('draws the limit at one x down a ledger whose rows run past the end of the line', async ({ page }) => {
@@ -492,11 +559,68 @@ test('brings the lot drift onto the page and says which lots have no drift data'
   await expect(drift).toContainText('Platen RF tuning capoutside the band in lot 6')
   await expect(drift).toContainText('No drift dataLots 1 to 5 and 7 to 10')
   await expect(drift).toHaveAttribute('aria-busy', 'false')
-  await expect(drift.locator('.figure-answer')).toHaveText('4 channels are outside the band or heading out, by each lot\'s last wafer.')
+  // the rows name the channels and the lots; the column head says how they were judged
+  await expect(drift.locator('.figure-answer')).toHaveCount(0)
+  await expect(drift.getByRole('rowheader')).toHaveCount(5)
+  await expect(drift.getByRole('columnheader')).toHaveText(['Channel', 'By each lot\'s last wafer'])
   await expect(drift.getByRole('link', { name: 'All lots' })).toHaveAttribute('href', '/lots')
 })
 
-test('gives no drift answer while a lot\'s drift is still on its way', async ({ page }) => {
+test('keeps the drift method in sight on a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 800 })
+  await page.goto('/')
+  const drift = page.getByRole('region', { name: 'Drift along the lots' })
+
+  await expect(drift.getByRole('columnheader', { name: 'By each lot\'s last wafer' })).toBeVisible()
+  expect(await drift.locator('thead').evaluate((head) => head.getBoundingClientRect().width)).toBeGreaterThan(300)
+})
+
+test('shows no drift verdict while a lot\'s drift is still on its way', async ({ page }) => {
+  let release = () => {}
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  // lot 6 answers with its drifting channels; lot 7 holds, and could still add itself to their rows
+  await page.route((url) => url.pathname === '/api/lots/7/drift', async (route) => {
+    await held
+    await route.fallback()
+  })
+  await page.goto('/')
+  const drift = page.getByRole('region', { name: 'Drift along the lots' })
+
+  await expect(drift).toContainText('No drift dataLots 1 to 5 and 8 to 10')
+  await expect(drift).toHaveAttribute('aria-busy', 'true')
+  await expect(drift.locator('.drift-loading .skel')).toHaveCount(1)
+  await expect(drift.getByRole('rowheader', { name: 'Platen RF tuning cap' })).toHaveCount(0)
+  await expect(drift.locator('.figure-answer')).toHaveCount(0)
+  // the rows on screen judged nothing yet, so the head over them names no method until a judged row joins them
+  await expect(drift.getByRole('columnheader')).toHaveText(['Channel', 'Lots'])
+  release()
+  await expect(drift).toHaveAttribute('aria-busy', 'false')
+  await expect(drift).toContainText('Platen RF tuning capoutside the band in lot 6')
+  await expect(drift).toContainText('No drift dataLots 1 to 5 and 7 to 10')
+  await expect(drift.locator('.drift-loading')).toHaveCount(0)
+  await expect(drift.locator('.figure-answer')).toHaveCount(0)
+  await expect(drift.getByRole('columnheader')).toHaveText(['Channel', 'By each lot\'s last wafer'])
+})
+
+test('never calls a quiet lot quiet while another lot\'s drift is still on its way', async ({ page }) => {
+  // lot 7 answers with lot 6's drift, every channel turned to no trend; lot 6 holds, and could still drift
+  const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
+  const parsed: unknown = JSON.parse(readFileSync(join(import.meta.dirname, 'fixtures', 'drift-6.json'), 'utf8'))
+  const lot6 = isRecord(parsed) ? parsed : {}
+  const channels: unknown[] = Array.isArray(lot6.channels) ? lot6.channels : []
+  const quiet = {
+    ...lot6,
+    lot: isRecord(lot6.lot) ? { ...lot6.lot, id: 7, lotNo: 7 } : lot6.lot,
+    channels: channels.map((channel) => (isRecord(channel) ? { ...channel, state: 'NO_TREND' } : channel)),
+  }
+  await page.route((url) => url.pathname === '/api/lots/7/drift', (route) => {
+    const asked = new URL(route.request().url())
+    return route.fulfill({
+      json: { ...quiet, phase: asked.searchParams.get('phase') ?? 'SF6', reference: asked.searchParams.get('reference') ?? 'GLOBAL' },
+    })
+  })
   let release = () => {}
   const held = new Promise<void>((resolve) => {
     release = resolve
@@ -507,22 +631,27 @@ test('gives no drift answer while a lot\'s drift is still on its way', async ({ 
   })
   await page.goto('/')
   const drift = page.getByRole('region', { name: 'Drift along the lots' })
+  const nothing = drift.getByRole('rowheader', { name: 'No channel outside the band or heading out' })
 
-  await expect(drift).toContainText('No drift dataLots 1 to 5 and 7 to 10')
+  await expect(drift).toContainText('No drift dataLots 1 to 5 and 8 to 10')
   await expect(drift).toHaveAttribute('aria-busy', 'true')
-  await expect(drift.locator('.figure-answer')).not.toContainText('No channel')
-  await expect(drift.locator('.figure-answer .skel')).toHaveCount(1)
+  await expect(nothing).toHaveCount(0)
   release()
-  await expect(drift.locator('.figure-answer')).toHaveText('4 channels are outside the band or heading out, by each lot\'s last wafer.')
+  await expect(drift).toHaveAttribute('aria-busy', 'false')
+  await expect(nothing).toHaveCount(1)
+  await expect(nothing.locator('xpath=following-sibling::td')).toHaveText('Lot 7')
 })
 
-test('says no lot has a drift verdict when every lot\'s drift fails, never that nothing drifts', async ({ page }) => {
+test('says every lot\'s drift failed when it does, never that nothing drifts', async ({ page }) => {
   await page.route((url) => /^\/api\/lots\/\d+\/drift$/.test(url.pathname), (route) => route.fulfill({ status: 500, json: { message: 'down' } }))
   await page.goto('/')
   const drift = page.getByRole('region', { name: 'Drift along the lots' })
 
   await expect(drift).toContainText('Drift did not loadLots 1 to 10')
-  await expect(drift.locator('.figure-answer')).toHaveText('No lot has a drift verdict yet.')
+  await expect(drift.getByRole('rowheader')).toHaveText(['Drift did not load'])
+  await expect(drift.locator('.figure-answer')).toHaveCount(0)
+  // no lot was judged, so the head over the lots names no method
+  await expect(drift.getByRole('columnheader')).toHaveText(['Channel', 'Lots'])
 })
 
 test('keeps the page\'s words in a closed disclosure', async ({ page }) => {
@@ -642,11 +771,14 @@ test('switches to the simulated lots and opens a wafer with a known fault', asyn
   await expect(page).toHaveURL(/source=SYNTHETIC/)
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('8 of 40 runs are out of range, all in lots 6, 7 and 901.')
   await expect(page.locator('.answer-next')).toHaveText('Start with Lot 901: wafers 5 to 7, 9 and 10 of 10 are out.')
-  await expect(page.getByRole('region', { name: 'Which channel left its range first' }).locator('.figure-answer'))
-    .toContainText('Helium backside pressure in 2 and 3 other channels in 1 each.')
-  // a step change of 97,795 would flatten every other line, so the lines stop at ten limits and say so
-  await expect(page.getByRole('region', { name: 'Out-of-range runs, by lot' }).locator('.figure-answer'))
-    .toHaveText('The highest score is 97,795, Lot 901 wafer 7. Each line runs from 0 to 60; the tick is the limit, 6.0, and 2 scores run past its end.')
+  const channels = page.getByRole('region', { name: 'Which channel left its range first' })
+  await expect(channels.locator('.figure-answer')).toHaveCount(0)
+  await expect(channels.getByRole('heading', { level: 3 }).first()).toHaveText('Platen RF load cap 3 of 8')
+  await expect(channels.getByRole('heading', { level: 3 })).toHaveCount(5)
+  // a step change of 97,795 would flatten every other line, so the lines stop at ten limits
+  const ledger = page.getByRole('region', { name: 'Out-of-range runs, by lot' })
+  await expect(ledger.locator('.figure-answer')).toHaveCount(0)
+  await expect(ledger.getByRole('columnheader', { name: /How unusual/ })).toHaveText('How unusual 0 to 60, limit 6.0')
 
   await page.getByRole('tab', { name: /All runs/ }).click()
   const rows = page.locator('table.runs-table tbody tr')
@@ -676,8 +808,9 @@ test('says when the runs did not load, and loads them again', async ({ page }) =
   await page.goto('/')
 
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('The runs did not load.')
-  await expect(page.getByRole('alert')).toContainText('Could not load the runs')
-  await expect(page.getByRole('alert')).toContainText('the database is starting')
+  // the h1 says the runs did not load, so the panel under it gives only what the API said and the way to ask again
+  await expect(page.getByRole('alert').locator('p')).toHaveText(['the database is starting'])
+  await expect(page.getByRole('alert').locator('.state-title')).toHaveCount(0)
   // the Source switch stays, so another source can still be picked
   await expect(page.getByRole('group', { name: 'Source' })).toBeVisible()
   await expect(page.getByRole('tab')).toHaveCount(0)

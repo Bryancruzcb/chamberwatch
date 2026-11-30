@@ -383,6 +383,11 @@ h2.verdict-label {
   margin-top: -12px;
 }
 
+/* a ledger's score scale, in words for the widths that hide its column heads; wider, the head carries it */
+.ledger-scale {
+  display: none;
+}
+
 .figure-foot {
   margin-top: 14px;
   font-size: var(--text-13);
@@ -1430,6 +1435,11 @@ tbody tr.selected a {
   width: 36%;
 }
 
+/* the score head may wrap, so its scale never widens the column past what the cells need */
+.out-ledger thead .c-score {
+  white-space: normal;
+}
+
 .out-ledger .c-chan {
   width: 30%;
 }
@@ -1476,11 +1486,6 @@ tbody tr.selected a {
 
 .drift-group th {
   color: var(--ink-2);
-}
-
-.clean-line {
-  margin-top: -20px;
-  font-size: var(--text-15);
 }
 
 .words {
@@ -1978,7 +1983,7 @@ tbody tr.selected a {
   gap: 8px;
 }
 
-:is(.drift-counts, .drift-table, .figure-control, .figure-table) .word {
+:is(.drift-counts, .drift-table, .figure-table) .word {
   margin-left: 0;
 }
 
@@ -2032,6 +2037,11 @@ tbody tr.selected a {
 .strip {
   margin: 0;
   padding: 34px 0 4px;
+}
+
+/* with no line under the title, the measured label above the strip keeps the room that line's margin gave it */
+.figure-head + .figure-body > .strip {
+  padding-top: 54px;
 }
 
 .strip-track {
@@ -2535,9 +2545,9 @@ tbody tr.selected a {
   margin-bottom: 12px;
 }
 
-/* The lot strip: the run's lot as discs, a bracket over its baseline, this wafer larger with its score inside. The
-   padding holds the labels above and the halo around this wafer inside the strip, which scrolls on its own if a long
-   lot will not fit. */
+/* The lot strip: the run's lot as discs, a bracket over its baseline, this wafer larger and ringed. The padding holds
+   the bracket above and the halo around this wafer inside the strip, which scrolls on its own if a long lot will not
+   fit. */
 .lot-strip {
   display: flex;
   align-items: center;
@@ -2547,10 +2557,6 @@ tbody tr.selected a {
   padding: 32px 6px 8px;
   overflow-x: auto;
   scrollbar-width: thin;
-}
-
-.lot-strip.label-below {
-  padding-bottom: 32px;
 }
 
 .lot-strip.placeholder {
@@ -2598,45 +2604,9 @@ tbody tr.selected a {
   border-bottom: 0;
 }
 
-.strip-here {
-  position: relative;
-  display: inline-grid;
-  flex: none;
+/* this wafer's ring and halo keep clear of its neighbours */
+.lot-strip .disc-here {
   margin: 0 8px;
-}
-
-.strip-here-label {
-  position: absolute;
-  bottom: calc(100% + 10px);
-  left: 50%;
-  color: var(--ink);
-  font-family: var(--font-mono);
-  font-size: var(--text-12);
-  font-weight: 600;
-  line-height: 1;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  white-space: nowrap;
-  translate: -50% 0;
-}
-
-.label-below .strip-here-label {
-  top: calc(100% + 10px);
-  bottom: auto;
-}
-
-/* At either end of the strip the label lines up with the disc's outer edge, so it never runs past the strip. Inside
-   the baseline, the first wafer follows the bracket. */
-.strip-here:first-child .strip-here-label,
-.strip-bracket + .strip-here .strip-here-label {
-  left: 0;
-  translate: 0 0;
-}
-
-.lot-strip > .strip-here:last-child .strip-here-label {
-  right: 0;
-  left: auto;
-  translate: 0 0;
 }
 
 /* The verdict: a figure set beside the sentence, not a tile. A rule on its left, no box. */
@@ -2776,14 +2746,6 @@ h2.verdict-label {
 .lane-axis .lane-track {
   height: auto;
   background: none;
-}
-
-.lane-unit {
-  align-self: center;
-  justify-self: end;
-  color: var(--ink-2);
-  font-family: var(--font-mono);
-  font-size: var(--text-12);
 }
 
 /* "First excursion, 407.2 s" on a leader that drops to the first lane. */
@@ -3171,10 +3133,6 @@ h2.verdict-label {
   margin-top: 24px;
 }
 
-.figure-table caption {
-  font-size: var(--text-15);
-}
-
 /* A table's title set above its scrolling box, styled as a caption. */
 .table-title {
   margin: 0;
@@ -3322,6 +3280,7 @@ h2.verdict-label {
 
   .lot-strip .disc-here {
     --d: 36px;
+    margin: 0 6px;
   }
 
   .lot-strip .disc-here .disc-mark {
@@ -3331,10 +3290,6 @@ h2.verdict-label {
   .strip-baseline {
     gap: 4px;
     margin-right: 8px;
-  }
-
-  .strip-here {
-    margin: 0 6px;
   }
 
   /* On a phone a lane's name and score share a line, and the etch runs the full width under them. */
@@ -3349,10 +3304,8 @@ h2.verdict-label {
     grid-row: 2;
   }
 
-  .lane-head > span:first-child,
-  .lane-head > .lane-unit,
-  .lane-axis > span:first-child,
-  .lane-axis > span:last-child {
+  :is(.lane-head, .lane-axis) > span:first-child,
+  :is(.lane-head, .lane-axis) > span:last-child {
     display: none;
   }
 
@@ -3517,14 +3470,19 @@ h2.verdict-label {
     gap: 14px;
   }
 
-  /* The ledgers fold each run into two or three lines: wafer, score and line; then the channel; then when it left. */
-  .ledger thead,
+  /* The ledgers fold each run into two or three lines: wafer, score and line; then the channel; then when it left.
+     The drift ledger keeps its two columns, and its head, which says how the drift was judged. */
+  .ledger:not(.drift-ledger) thead,
   .lots thead {
     position: absolute;
     width: 1px;
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
+  }
+
+  .ledger-scale {
+    display: block;
   }
 
   .out-ledger,
@@ -3771,15 +3729,12 @@ h2.verdict-label {
 
   .lot-strip .disc-here {
     --d: 32px;
+    margin: 0 5px;
   }
 
   .strip-baseline {
     gap: 2px;
     margin-right: 6px;
-  }
-
-  .strip-here {
-    margin: 0 5px;
   }
 
   /* The narrowest phones: the wordmark, three links and the theme button still fit one row without the page scrolling sideways. */

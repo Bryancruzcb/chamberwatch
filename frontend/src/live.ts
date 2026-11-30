@@ -1,11 +1,7 @@
 import type { LiveSession } from './api/schema'
-import { formatSeconds } from './format'
 import type { Answer } from './lotSummary'
 
 // What the Live page says at the top, from the session the server reports. Only calculations.
-
-/** Etch cycles in the simulator's recipe. */
-const CYCLES = 100
 
 /**
  * Whether this instance records live runs, from its settings: true when it is read-only, and 'unknown' until the
@@ -22,15 +18,15 @@ function isIdle(session: LiveSession): boolean {
 }
 
 /**
- * The Live page's answer: whether a wafer is being etched now, and where it is, or what the last recording came to.
- * A recording that stopped with a failure says so first, since its run was never stored. With nothing to report, the
+ * The Live page's answer: whether a wafer is being etched now, or what the last recording came to. While it records
+ * there is no lead, since the stats under it give the wafer, the cycle and the time. A recording that stopped with a
+ * failure says so first, since its run was never stored. With nothing to report, the
  * lead is the one next step: record here, or, on a read-only instance, that it does not record. Until the settings say
  * which, there is no lead, so the page never tells a reader to do what it then says cannot be done.
  */
 export function liveAnswer(session: LiveSession, readOnly: ReadOnly): Answer {
   if (session.recording) {
-    const where = `cycle ${session.cycle} of ${CYCLES}, ${formatSeconds(session.timeS)} in.`
-    return { title: 'A wafer is being etched now.', lead: session.run === null ? `At ${where}` : `${session.run}, at ${where}` }
+    return { title: 'A wafer is being etched now.', lead: null }
   }
   if (session.failure !== null) {
     return { title: 'The last recording stopped.', lead: 'It stored no run.' }

@@ -3,7 +3,7 @@ import { tieUnits } from '../format'
 
 /**
  * A section of a page that shows data, set like a figure in a report: a 2px ink rule, a "Fig. n" label, the title and
- * an optional control on one line, an optional one-line answer, then the chart or table. The stylesheet counts the
+ * an optional control on one line, an optional line under the title, then the chart or table. The stylesheet counts the
  * numbered figures of a page in order, so a figure that is absent never leaves a gap. A small panel that holds no data
  * of its own (relabel, alignment) passes `numbered={false}` and keeps the rule and the title.
  *
@@ -15,7 +15,7 @@ export function Figure({ id, title, control, answer, numbered = true, busy, clas
   title: ReactNode
   /** A text switch or link set at the right of the title, such as the Source switch. */
   control?: ReactNode
-  /** The sentence that answers the figure's question. */
+  /** A line under the title, only when it says something the figure does not already print. */
   answer?: ReactNode
   numbered?: boolean
   /** Set while the figure shows a placeholder for data on its way; left out, the attribute is left out. */

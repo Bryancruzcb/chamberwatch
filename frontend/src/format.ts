@@ -3,6 +3,7 @@ import {
   type InjectedFault, isFlagged, type Label, type MeasuredDepth, type Measurements, type MeasurementSet, type RunDepth, type Score,
   type Source,
 } from './api/schema'
+import { scoreLineEnd } from './charts/scale'
 import type { Clip } from './charts/trace'
 import { centerAndEdge } from './wafer'
 
@@ -269,43 +270,6 @@ function describeDeparture(channel: Channel | undefined): string {
   return firstSlot(channel.holds) < firstSlot(channel.excursions) ? 'got stuck on one value' : 'left its range'
 }
 
-/** The lineup's answer: how many of the run's channels went past the limit, and which one went furthest. */
-export function describeLineup(channels: readonly Channel[], k: number): string {
-  const over = channels.filter((channel) => channel.persistentZ > k)
-  const furthest = channels.reduce<Channel | null>((best, channel) => (best === null || channel.persistentZ > best.persistentZ ? channel : best), null)
-  if (furthest === null) {
-    return 'No channel was scored.'
-  }
-  if (over.length === 0) {
-    return `No channel went past the limit of ${formatScore(k)}. The closest was ${formatChannelName(furthest.channel)}, at ${formatAgainstLimit(furthest.persistentZ, k)}.`
-  }
-  if (channels.length === 1) {
-    return `The one channel, ${formatChannelName(furthest.channel)}, went past the limit of ${formatScore(k)}, to ${formatAgainstLimit(furthest.persistentZ, k)}.`
-  }
-  return `${over.length} of ${channels.length} channels went past the limit of ${formatScore(k)}. `
-    + `${formatChannelName(furthest.channel)} went furthest, to ${formatAgainstLimit(furthest.persistentZ, k)}.`
-}
-
-/**
- * Every rule that caught the run, counted, in one line under its timeline: excursions and the channels they were on, a
- * phase mean or spread off the good runs, and stuck values. Null for a run no rule caught.
- */
-export function describeEvidence(assessment: Score, channels: readonly Channel[]): string | null {
-  const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`
-  const excursionChannels = channels.filter((channel) => channel.excursions.length > 0).length
-  const deviationChannels = channels.filter((channel) => channel.deviation).length
-  const parts = [
-    ...(assessment.limitFlags > 0 ? [`${plural(assessment.limitFlags, 'excursion')} on ${plural(excursionChannels, 'channel')}`] : []),
-    ...(assessment.deviationFlags > 0 ? [`a phase mean or spread off the good runs on ${plural(deviationChannels, 'channel')}`] : []),
-    ...(assessment.stuckFlags > 0 ? [plural(assessment.stuckFlags, 'stuck value')] : []),
-  ]
-  if (parts.length === 0) {
-    return null
-  }
-  const joined = parts.length === 1 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts.slice(-1).join('')}`
-  return `${joined.charAt(0).toUpperCase()}${joined.slice(1)}.`
-}
-
 /**
  * The depth sentence. The 89-point set is the default and goes unnamed; the 9-point set reads about 3 µm shallower on
  * the same wafer, so a wafer only measured there says so.
@@ -340,22 +304,6 @@ export function describeDepthTrend(report: DriftVsDepth): string | null {
 }
 
 /**
- * The depth model's answer: its typical miss on the wafers every guess can score, next to the two simpler guesses.
- * Null when the report lacks any of the three.
- */
-export function describeDepthModel(model: DepthModel): string | null {
-  const miss = (method: DepthMethod) => model.methods.find((entry) => entry.method === method)?.late.rmseUm
-  const telemetry = miss('TELEMETRY')
-  const position = miss('POSITION')
-  const firstWafers = miss('FIRST_WAFERS')
-  if (telemetry === undefined || position === undefined || firstWafers === undefined) {
-    return null
-  }
-  return `After each lot's first wafers, the telemetry misses a wafer's depth by ${formatMicrons(telemetry)}, against `
-    + `${formatMicrons(position)} for a guess from its place in the lot and ${formatMicrons(firstWafers)} from the lot's first wafers.`
-}
-
-/**
  * The depth model's misses over every measured wafer, the ones the first wafers' guess cannot score, as one note line.
  * Null when no guess has them.
  */
@@ -378,6 +326,14 @@ export function tieUnits(text: string): string {
   return text.replace(/(\d) (s|µm|sd|sccm)(?![\p{L}\p{N}_])/gu, '$1\u00a0$2')
 }
 
+/**
+ * A sentence with a no-break space before its last word, so a narrow line never leaves that word alone ("the limit,
+ * 6.0." breaks before "limit,", not before "6.0."). Applied at render, like `tieUnits`; formatters keep plain spaces.
+ */
+export function tieLastWords(text: string): string {
+  return text.replace(/ (?=\S+$)/u, '\u00a0')
+}
+
 /** A file name cut after each underscore: where a narrow column may break a name that has no spaces. */
 export function fileNameParts(name: string): string[] {
   return name.match(/[^_]*_|[^_]+$/g) ?? []
@@ -395,6 +351,20 @@ export function splitAround(text: string, phrase: string): { readonly before: st
 /** A z-score or a t-statistic, to one decimal. */
 export function formatScore(value: number | null): string {
   return value === null ? MISSING : oneDecimal.format(value)
+}
+
+/**
+ * The scale a ledger's score lines share, for the widths where its column heads are hidden: "Each line runs from 0 to
+ * 25; the tick is the limit, 6.0." Null when no score draws a line.
+ */
+export function describeScoreScale(scores: readonly number[], k: number | null): string | null {
+  if (scores.length === 0) {
+    return null
+  }
+  const { end, past } = scoreLineEnd(scores, k)
+  return `Each line runs from 0 to ${end}`
+    + `${k === null ? '' : `; the tick is the limit, ${formatScore(k)}`}`
+    + `${past === 0 ? '' : `, and ${past} ${past === 1 ? 'score runs' : 'scores run'} past its end`}.`
 }
 
 /**
@@ -486,20 +456,17 @@ export function formatDepthFeature(feature: string): string {
 }
 
 /**
- * The depth map's answer: the wafer's mean depth over its sites, and how the sites nearest the edge compare with those
- * nearest the center, about a third of the sites each (see `centerAndEdge`). Null for a set with no measurement.
+ * The depth map's answer: how the sites nearest the edge compare with those nearest the center, about a third of the
+ * sites each (see `centerAndEdge`). The stats beside the map print the mean and the site count, so it says neither.
+ * Null for a set with no measurement, or too few sites to compare.
  */
 export function describeWaferDepth(measurements: Measurements): string | null {
-  if (measurements.meanDepthUm === null || measurements.points === 0) {
-    return null
-  }
-  const mean = `${formatMicrons(measurements.meanDepthUm)} deep on average across ${measurements.points} ${measurements.points === 1 ? 'site' : 'sites'}.`
   const sides = centerAndEdge(measurements.values)
   if (sides === null) {
-    return mean
+    return null
   }
   const difference = sides.edgeUm - sides.centerUm
-  return `${mean} Sites near the edge etched ${twoDecimals.format(Math.abs(difference))} µm ${difference >= 0 ? 'deeper' : 'shallower'} than sites near the center.`
+  return `Sites near the edge etched ${twoDecimals.format(Math.abs(difference))} µm ${difference >= 0 ? 'deeper' : 'shallower'} than sites near the center.`
 }
 
 /**
@@ -525,15 +492,13 @@ export function waferHeadline(run: { positionInLot: number; lotNo: number }, mea
     : `${wafer} etched deeper at its center than at its edge.`
 }
 
-/** The prediction's answer: what the telemetry predicted against what was measured, and the lot's typical miss. */
-export function describePrediction(depth: RunDepth): string {
-  const predicted = formatMicrons(depth.predictedUm)
-  const first = depth.residualUm === null
-    ? `The telemetry predicts ${predicted}; this wafer was not measured in this set.`
-    : `The telemetry predicted ${predicted}, ${twoDecimals.format(Math.abs(depth.residualUm))} µm ${depth.residualUm < 0 ? 'shallower' : 'deeper'} than measured.`
-  return depth.lotRmseUm === null
-    ? first
-    : `${first} Across lot ${depth.lotNo} it typically misses by ${formatMicrons(depth.lotRmseUm)}.`
+/**
+ * The prediction's answer, only for a wafer not measured in this set: the strip then has no measured mark, and this
+ * says why, leaving the predicted depth to the strip's label. A measured wafer has none, since the strip labels both
+ * depths and keys the lot's typical miss.
+ */
+export function describePrediction(depth: RunDepth): string | null {
+  return depth.measuredUm === null ? 'This wafer was not measured in this set.' : null
 }
 
 /** A depth or a thickness, in micrometres to two decimals. */
@@ -577,26 +542,14 @@ export function describeFault(fault: InjectedFault): string {
 }
 
 /**
- * What one channel's reading did, for the trace's answer line: how often it left the good-run range and when it first
- * did, how often it held one value, or that it stayed inside, and whether a phase mean or spread moved anyway.
+ * The trace's answer line, for the one channel whose trace looks clean but is not: no excursion and no stuck value, yet
+ * a phase mean or spread moved off the good runs, which only the phase table's z values show. Null for every other
+ * channel, since the trace's rail counts the excursions and stuck values and its leader times the first.
  */
-export function describeChannelTrace(channel: Channel): string {
-  const times = (count: number) => (count === 1 ? 'once' : `${count} times`)
-  const firstAt = (stretches: readonly { startTimeS: number | null }[]) => {
-    const starts = stretches.flatMap((stretch) => (stretch.startTimeS === null ? [] : [stretch.startTimeS]))
-    return starts.length === 0 ? '' : `, first at ${formatSeconds(Math.min(...starts))}`
-  }
-  const { excursions, holds } = channel
-  const left = excursions.length === 0 ? null : `The reading left the good-run range ${times(excursions.length)}${firstAt(excursions)}.`
-  const held = holds.length === 0
-    ? null
-    : `${left === null ? 'The reading' : 'It'} held one value longer than any good run ${times(holds.length)}${firstAt(holds)}.`
-  if (left !== null || held !== null) {
-    return [left, held].filter((part) => part !== null).join(' ')
-  }
-  return channel.deviation
+export function describeChannelTrace(channel: Channel): string | null {
+  return channel.deviation && channel.excursions.length === 0 && channel.holds.length === 0
     ? 'The reading stayed in the good-run range, but a phase mean or spread moved off the good runs.'
-    : 'The reading stayed in the good-run range.'
+    : null
 }
 
 /**

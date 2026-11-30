@@ -59,8 +59,6 @@ export interface RunsSummary {
   readonly lots: readonly LotRuns[]
   /** The lots with out-of-range runs: most first, then the most unusual. */
   readonly attention: readonly LotRuns[]
-  /** The lots with no out-of-range run, by lot number. */
-  readonly clean: readonly LotRuns[]
   readonly firstChannels: readonly ChannelCount[]
 }
 
@@ -77,7 +75,6 @@ export function summarize(runs: readonly RunRow[], lots: readonly Lot[]): RunsSu
     lots: groups,
     attention: groups.filter((group) => group.out.length > 0)
       .sort((a, b) => b.out.length - a.out.length || b.maxZ - a.maxZ || a.lotNo - b.lotNo),
-    clean: groups.filter((group) => group.out.length === 0),
     firstChannels: countFirstChannels(out),
   }
 }
@@ -239,48 +236,6 @@ function describeSplit(summary: RunsSummary): string {
   return `Of those, ${listWords(parts)}.`
 }
 
-/**
- * Which channel left its range first: "Platen RF load cap in 10 of the 15 runs and Platen RF tuning cap in 5." Channels
- * named first by a single run are counted together once there are two or more of them.
- */
-export function describeFirstChannels(counts: ReadonlyArray<Pick<ChannelCount, 'channel' | 'count'>>, outCount: number): string {
-  const named = counts.filter((entry): entry is { channel: string; count: number } => entry.channel !== null)
-  const unnamed = counts.find((entry) => entry.channel === null)?.count ?? 0
-  const none = unnamed === 0 ? '' : ` ${unnamed} ${unnamed === 1 ? 'run names' : 'runs name'} no first channel.`
-  const [top, ...rest] = named
-  if (top === undefined) {
-    return `No out-of-range run names a first channel.`
-  }
-  const several = rest.filter((entry) => entry.count > 1).map((entry) => `${formatChannelName(entry.channel)} in ${entry.count}`)
-  const singles = rest.filter((entry) => entry.count === 1)
-  const [single] = singles
-  const tail = singles.length === 0 || single === undefined
-    ? []
-    : singles.length === 1 ? [`${formatChannelName(single.channel)} in 1`] : [`${singles.length} other channels in 1 each`]
-  const first = `${formatChannelName(top.channel)} in ${top.count} of the ${outCount} ${outCount === 1 ? 'run' : 'runs'}`
-  return `${listWords([first, ...several, ...tail])}.${none}`
-}
-
-/**
- * The lots with nothing out of range, in one line: "Lots 1 to 5 and 10: 60 wafers, none out of range." A lot with no
- * scored run is not called clean: it gets "none scored" in a sentence of its own.
- */
-export function describeClean(clean: readonly LotRuns[]): string | null {
-  const scored = clean.filter((group) => group.runs.some((run) => runState(run) === 'in'))
-  const unscored = clean.filter((group) => !scored.includes(group))
-  const sentences = [cleanSentence(scored, 'none out of range'), cleanSentence(unscored, 'none scored')].filter((line) => line !== null)
-  return sentences.length === 0 ? null : sentences.join(' ')
-}
-
-function cleanSentence(groups: readonly LotRuns[], words: string): string | null {
-  if (groups.length === 0) {
-    return null
-  }
-  const wafers = groups.reduce((total, group) => total + group.runs.length, 0)
-  const lots = describeLots(groups.map((group) => group.lotNo))
-  return `${capitalize(lots)}: ${wafers} ${wafers === 1 ? 'wafer' : 'wafers'}, ${words}.`
-}
-
 /** "lots 6 to 9" at the start of a sentence. */
 export function capitalize(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1)
@@ -374,21 +329,25 @@ const TOO_FEW = 'Too few wafers to judge a trend'
 const NOTHING_DRIFTING = 'No channel outside the band or heading out'
 
 /**
- * The drift figure's answer, or null while any lot is still loading, since a late lot can add a channel.
- * "No channel" is said only when some lot was judged and found quiet: a lot with no data, too few
- * wafers or a failed call judged nothing.
+ * The drift rows a reader can take at their word. While any lot is still loading, a late lot can add a channel or add
+ * itself to a channel's row, and "no channel" over the quiet lots would read as the verdict, so until every lot has
+ * answered only the rows that judge nothing show: no data, did not load, too few wafers.
  */
-export function describeDrift(drift: DriftSummary): string | null {
-  if (drift.loading.length > 0) {
-    return null
+export function settledDrift(drift: DriftSummary): Pick<DriftSummary, 'lines' | 'groups'> {
+  if (drift.loading.length === 0) {
+    return { lines: drift.lines, groups: drift.groups }
   }
-  if (drift.lines.length === 0) {
-    return drift.groups.some((group) => group.label === NOTHING_DRIFTING)
-      ? 'No channel is outside the band or heading out, by each lot\'s last wafer.'
-      : 'No lot has a drift verdict yet.'
-  }
-  const count = drift.lines.length
-  return `${count} ${count === 1 ? 'channel is' : 'channels are'} outside the band or heading out, by each lot's last wafer.`
+  return { lines: [], groups: drift.groups.filter((group) => group.label !== NOTHING_DRIFTING) }
+}
+
+/**
+ * The head over the drift rows' lots: the method, by each lot's last wafer, only when a row on screen judged a lot by
+ * it (a channel's row, or the lots where no channel drifts). Over rows that judged nothing it is only "Lots".
+ */
+export function driftLotsHead(drift: DriftSummary): string {
+  const { lines, groups } = settledDrift(drift)
+  const judged = lines.length > 0 || groups.some((group) => group.label === NOTHING_DRIFTING)
+  return judged ? "By each lot's last wafer" : 'Lots'
 }
 
 /** The drift of every lot of the source by its last wafer, with each lot accounted for once, never left blank. */

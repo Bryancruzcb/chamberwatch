@@ -5,10 +5,13 @@ import { scoreLineEnd, timeLineEnd } from '../charts/scale'
 import { Disc } from '../components/Disc'
 import { Figure } from '../components/Figure'
 import { ScoreLine } from '../components/ScoreLine'
-import { formatBigScore, formatChannelName, formatConditioning, formatDate, formatScore, formatSeconds, formatShortScore, MISSING } from '../format'
 import {
-  capitalize, type ChannelCount, clusterByLot, describeClean, describeDrift, describeFirstChannels, describeLots, type DriftSummary,
-  type LotDriftAnswer, type LotRuns, type RunsSummary, summarizeDrift,
+  describeScoreScale, formatChannelName, formatConditioning, formatDate, formatScore, formatSeconds, formatShortScore, MISSING,
+  tieLastWords,
+} from '../format'
+import {
+  capitalize, type ChannelCount, clusterByLot, describeLots, driftLotsHead, type DriftSummary,
+  type LotDriftAnswer, type LotRuns, type RunsSummary, settledDrift, summarizeDrift,
 } from '../summary'
 
 const seconds = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 })
@@ -17,8 +20,8 @@ const seconds = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 })
 const SAMPLE_S = 0.2
 
 /**
- * The "Needs a look" tab: which channel left its range first, the out-of-range runs lot by lot, the lot drift, the
- * lots with nothing out of range in one line, then the words the page uses, closed until asked for.
+ * The "Needs a look" tab: which channel left its range first, the out-of-range runs lot by lot, the lot drift, then
+ * the words the page uses, closed until asked for.
  */
 export function AttentionPanel({ summary, baseline, drifts, source }: {
   summary: RunsSummary
@@ -27,13 +30,11 @@ export function AttentionPanel({ summary, baseline, drifts, source }: {
   source: Source
 }) {
   const drift = summarizeDrift(summary.lots, drifts)
-  const clean = describeClean(summary.clean)
   return (
     <div className="panel-enter attention">
       {summary.out.length > 0 && <FirstChannels counts={summary.firstChannels} outCount={summary.out.length} />}
       {summary.out.length > 0 && <OutLedger summary={summary} k={baseline?.k ?? null} />}
       <DriftFigure drift={drift} source={source} />
-      {clean !== null && <p className="clean-line">{clean}</p>}
       {baseline !== null && <Definitions baseline={baseline} bandK={drift.k} />}
     </div>
   )
@@ -42,8 +43,8 @@ export function AttentionPanel({ summary, baseline, drifts, source }: {
 /** One column per channel: how many out-of-range runs it was first in, and those runs as discs clustered by lot. */
 function FirstChannels({ counts, outCount }: { counts: readonly ChannelCount[]; outCount: number }) {
   return (
-    <Figure id="first-channel" title="Which channel left its range first" answer={describeFirstChannels(counts, outCount)}>
-      <p className="figure-note">Each disc is one out-of-range run; the number is its wafer.</p>
+    <Figure id="first-channel" title="Which channel left its range first">
+      <p className="figure-note">The number in each disc is its wafer.</p>
       <div className="first-channels">
         {counts.map((entry) => (
           <section key={entry.channel ?? 'none'} className="channel-group" aria-label={entry.channel === null ? 'No channel named' : formatChannelName(entry.channel)}>
@@ -84,28 +85,29 @@ function FirstChannels({ counts, outCount }: { counts: readonly ChannelCount[]; 
 /**
  * Every out-of-range run in one ledger, a lot row over its wafers. Scores share one line from 0 to the largest, and
  * the time each run left its range one line from 0 to the latest, so a lot whose wafers left earlier and earlier reads
- * as ticks stepping left.
+ * as ticks stepping left. Each scale is in its column head, and the score scale also in a line under the title at the
+ * widths that hide the heads.
  */
 function OutLedger({ summary, k }: { summary: RunsSummary; k: number | null }) {
   const lots = summary.lots.filter((group) => group.out.length > 0)
-  const scored = summary.out.flatMap((run) => (run.score === null ? [] : [{ run, z: run.score.persistentZ }]))
-  const { end, past } = scoreLineEnd(scored.map((entry) => entry.z), k)
+  const scores = summary.out.flatMap((run) => (run.score === null ? [] : [run.score.persistentZ]))
+  const { end } = scoreLineEnd(scores, k)
+  const scale = describeScoreScale(scores, k)
   const timeEnd = timeLineEnd(summary.out.flatMap((run) => (run.score?.firstTimeS === undefined || run.score.firstTimeS === null ? [] : [run.score.firstTimeS])))
-  const top = scored.reduce<(typeof scored)[number] | null>((best, entry) => (best === null || entry.z > best.z ? entry : best), null)
-  const answer = top === null
-    ? null
-    : `The highest score is ${formatBigScore(top.z)}, Lot ${top.run.lotNo} wafer ${top.run.positionInLot}. Each line runs from 0 to ${end}`
-      + `${k === null ? '' : `; the tick is the limit, ${formatScore(k)}`}`
-      + `${past === 0 ? '' : `, and ${past} ${past === 1 ? 'score runs' : 'scores run'} past its end`}.`
   return (
-    <Figure id="out-runs" title="Out-of-range runs, by lot" answer={answer}>
+    <Figure id="out-runs" title="Out-of-range runs, by lot">
+      {/* for the eye only: the column head, clipped but still read, gives a screen reader the scale at every width */}
+      {scale !== null && <p className="figure-note ledger-scale" aria-hidden="true">{tieLastWords(scale)}</p>}
       <div className="ledger-scroll">
         <table className="ledger out-ledger">
           <caption className="visually-hidden">The out-of-range runs of each lot</caption>
           <thead>
             <tr>
               <th scope="col">Wafer</th>
-              <th scope="col">How unusual</th>
+              <th scope="col" className="c-score">
+                How unusual
+                <span className="th-scale">{k === null ? ` 0 to ${end}` : ` 0 to ${end}, limit ${formatScore(k)}`}</span>
+              </th>
               <th scope="col">First channel</th>
               <th scope="col">
                 Left at
@@ -196,30 +198,25 @@ export function Words({ run }: { run: RunRow }) {
 
 /** The drift card's content as plain ledger rows: each drifting channel with its lots, then every other lot once. */
 function DriftFigure({ drift, source }: { drift: DriftSummary; source: Source }) {
-  const answer = describeDrift(drift)
+  const { lines, groups } = settledDrift(drift)
   return (
-    <Figure
-      id="drift"
-      title="Drift along the lots"
-      answer={answer ?? <span className="skel skel-text" aria-hidden="true" />}
-      busy={drift.loading.length > 0}
-    >
+    <Figure id="drift" title="Drift along the lots" busy={drift.loading.length > 0}>
       <table className="ledger drift-ledger">
         <caption className="visually-hidden">Drift along the lots, by each lot's last wafer</caption>
         <thead>
           <tr>
             <th scope="col">Channel</th>
-            <th scope="col">Lots</th>
+            <th scope="col">{driftLotsHead(drift)}</th>
           </tr>
         </thead>
         <tbody>
-          {drift.lines.map((line) => (
+          {lines.map((line) => (
             <tr key={line.channel}>
               <th scope="row">{formatChannelName(line.channel)}</th>
               <td>{line.text}</td>
             </tr>
           ))}
-          {drift.groups.map((group) => (
+          {groups.map((group) => (
             <tr key={group.label} className="drift-group">
               <th scope="row">{group.label}</th>
               <td>{capitalize(describeLots(group.lotNos))}</td>

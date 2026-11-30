@@ -23,6 +23,25 @@ export function ringsPastLimit(page: Page): Promise<number[]> {
   })
 }
 
+/** The text of the last line an element's text is set on, as the browser wrapped it at the current width. */
+export function lastRenderedLine(element: Locator): Promise<string> {
+  return element.evaluate((node) => {
+    const range = document.createRange()
+    const rows = new Map<number, string>()
+    const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT)
+    for (let text = walker.nextNode(); text !== null; text = walker.nextNode()) {
+      const value = text.textContent ?? ''
+      for (let index = 0; index < value.length; index += 1) {
+        range.setStart(text, index)
+        range.setEnd(text, index + 1)
+        const top = Math.round(range.getBoundingClientRect().top)
+        rows.set(top, `${rows.get(top) ?? ''}${value.charAt(index)}`)
+      }
+    }
+    return rows.size === 0 ? '' : (rows.get(Math.max(...rows.keys())) ?? '').trim()
+  })
+}
+
 /** The left edge of every score line's limit tick in each table or list, rounded to a tenth of a pixel, one set per column. */
 export function limitEdgesByColumn(page: Page): Promise<number[][]> {
   return page.evaluate(() => {
