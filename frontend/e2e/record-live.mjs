@@ -14,8 +14,9 @@
 // Every run it streams is stored, like any live run. A wafer streamed again is not stored again: its stored run is
 // found, nothing is rescored, and the Live page shows that old run as the last wafer it recorded all the same. So the
 // script refuses to film a wafer that is already stored, since the film would pass an old run off as one stored on
-// camera. To film it again, use a fresh database with the public wafers loaded, or delete that run by hand: its rows
-// in `sample` have no foreign key to it, so they go first, and the rest go with the run.
+// camera, and checks that the run the film ends on is that wafer before it writes the GIF. To film it again, use a
+// fresh database with the public wafers loaded, or delete that run by hand: its rows in `sample` have no foreign key
+// to it, so they go first, and the rest go with the run.
 
 import { spawn, spawnSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -26,7 +27,10 @@ import { chromium } from '@playwright/test'
 const APP = (process.argv[2] ?? 'http://localhost:4173').replace(/\/$/, '')
 const BINARY = resolve(process.argv[3] ?? defaultBinary())
 const OUT = resolve(import.meta.dirname, '../../docs/images/live.gif')
+
+/** The port the Live page's Record button connects to, so the simulator has to listen on this one. */
 const PORT = 5610
+
 const SEED = 7
 const LOT = Number(process.env.LOT ?? 19)
 const WAFER = 4
@@ -36,6 +40,9 @@ const FILMED_KEY = `LIVE-s${SEED}-L${LOT}-W${String(WAFER).padStart(2, '0')}`
 
 /** A clean wafer streams in about a second, so this long without a stored run means the recording was lost. */
 const CLEAN_LIMIT_MS = 120_000
+
+/** A simulator has sent its whole wafer by the time the run is stored, so this long still running means it hung. */
+const EXIT_LIMIT_MS = 30_000
 
 /** The clean wafers the live baseline learns from: wafers 1 to 3 of lots 1 to 10, as the public baseline has. */
 const CLEAN = Array.from({ length: 10 }, (_, lot) => [1, 2, 3].map((wafer) => [lot + 1, wafer])).flat()
@@ -50,8 +57,8 @@ const GIF_WIDTH = 960
 
 const VIEWPORT = { width: 1280, height: 860 }
 
-/** How long the page takes to glide down to the figures that name the fault, in seconds of film. */
-const SCROLL_S = 1.6
+/** How long the page takes to glide down to the figures that name the fault, in seconds of the finished GIF. */
+const SCROLL_S = 0.96
 
 function defaultBinary() {
   const base = resolve(import.meta.dirname, '../../chamber-sim/build/chamber-sim')
@@ -83,13 +90,30 @@ function simulate(lot, wafer, rate, fault) {
   const child = spawn(BINARY, fault ? [...args, '--fault=random'] : args, { stdio: ['ignore', 'pipe', 'inherit'] })
   return new Promise((listening, failed) => {
     child.once('error', failed)
-    child.once('exit', (code) => failed(new Error(`the simulator exited with ${code} before it listened on ${PORT}`)))
+    child.once('exit', (code, signal) => {
+      failed(new Error(`the simulator ${code === null ? `was ended by ${signal}` : `exited with ${code}`} before it listened on ${PORT}`))
+    })
     child.stdout.once('data', () => listening(child))
   })
 }
 
+/**
+ * Resolves once the simulator has ended, by exiting or by a signal, which leaves no exit code. It rejects if the
+ * simulator is still running EXIT_LIMIT_MS later, so a hung one is reported rather than waited on for ever.
+ */
 function exited(child) {
-  return child.exitCode !== null ? Promise.resolve() : new Promise((done) => child.once('exit', done))
+  if (child.exitCode !== null || child.signalCode !== null) {
+    return Promise.resolve()
+  }
+  return new Promise((done, failed) => {
+    const limit = setTimeout(() => {
+      failed(new Error(`the simulator was still running ${EXIT_LIMIT_MS / 1000} s after its run was stored`))
+    }, EXIT_LIMIT_MS)
+    child.once('exit', () => {
+      clearTimeout(limit)
+      done()
+    })
+  })
 }
 
 /**
@@ -168,7 +192,8 @@ async function screencast(page, dir) {
   cdp.on('Page.screencastFrame', ({ data, metadata, sessionId }) => {
     const name = `${String(frames.length).padStart(5, '0')}.png`
     writeFileSync(join(dir, name), Buffer.from(data, 'base64'))
-    frames.push({ name, at: metadata.timestamp })
+    // the protocol lets a browser leave the paint time out; the time the frame arrived is on the same clock
+    frames.push({ name, at: metadata.timestamp ?? Date.now() / 1000 })
     first.resolve()
     // the browser sends the next frame only once this one is acknowledged; the acknowledgement can fail once the
     // browser is closing, and then nothing more is owed for the frame
@@ -208,7 +233,7 @@ async function film(dir) {
   try {
     const page = await (await browser.newContext({ viewport: VIEWPORT, colorScheme: 'light' })).newPage()
     await page.goto(`${APP}/live`)
-    const record = page.getByRole('button', { name: 'Record from 127.0.0.1:5610' })
+    const record = page.getByRole('button', { name: `Record from 127.0.0.1:${PORT}` })
     await page.getByRole('heading', { level: 1, name: 'Nothing is being etched.' }).waitFor()
     await record.and(page.locator(':enabled')).waitFor()
     await page.evaluate(async () => {
@@ -219,10 +244,15 @@ async function film(dir) {
 
     const simulator = await simulate(LOT, WAFER, FILMED_RATE, true)
     const outcome = page.getByRole('region', { name: 'The last wafer it recorded' })
+    // a recording that stops without a run says why in the header instead
+    const stopped = page.locator('header.answer').getByRole('alert')
     try {
       await record.click()
       await page.getByRole('heading', { level: 1, name: 'A wafer is being etched now.' }).waitFor()
-      await outcome.waitFor({ timeout: 180_000 })
+      await outcome.or(stopped).waitFor({ timeout: 180_000 })
+      if (await stopped.isVisible()) {
+        throw new Error(`the recording stopped: ${await stopped.textContent()}`)
+      }
       await exited(simulator)
     }
     finally {
@@ -236,7 +266,7 @@ async function film(dir) {
     await hold(2.5)
     // from the timeline to the top of the ranking: when the flow left its range, when the fault went in, the verdict
     // on whether it was caught, and the foreline pressure ranked under it
-    await glide(page.getByRole('region', { name: 'When channels left their range' }), SCROLL_S)
+    await glide(page.getByRole('region', { name: 'When channels left their range' }), SCROLL_S / GIF_SPEED)
     await hold(3.5)
     const { frames, end } = await stopFilming()
 
@@ -249,6 +279,9 @@ async function film(dir) {
 }
 
 async function main() {
+  if (!Number.isInteger(LOT) || LOT < 1) {
+    throw new Error(`LOT has to be a lot number, not "${process.env.LOT}"`)
+  }
   if (!existsSync(BINARY)) {
     throw new Error(`no simulator at ${BINARY}; run make in chamber-sim`)
   }
@@ -267,6 +300,11 @@ async function main() {
   const dir = mkdtempSync(join(tmpdir(), 'chamberwatch-live-'))
   try {
     const { run, frames, end } = await film(dir)
+    // the refusal above trusts FILMED_KEY to be the key the wafer is stored under, so check it before writing the GIF
+    const { key } = await api(`/api/runs/${run.id}`)
+    if (key !== FILMED_KEY) {
+      throw new Error(`the film ends on run ${run.id}, ${key}, not on ${FILMED_KEY}`)
+    }
     const sequence = join(dir, 'gif')
     mkdirSync(sequence)
     gifFrames(frames, end).forEach((name, index) => {
